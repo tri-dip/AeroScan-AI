@@ -8,11 +8,34 @@ export interface TamperedRegion {
   height: number;
 }
 
+export type PassportField = "last_name" | "first_name" | "document_number" | "nationality"
+  | "dob" | "sex" | "expiry" | "personal_number";
+
+export type ComparisonStatus = "MATCHED" | "MISMATCHED" | "INCONCLUSIVE" | "NOT_APPLICABLE" | "NOT_RUN";
+
+export interface ValidationFinding {
+  status: "PASS" | "FAIL" | "INCONCLUSIVE" | "NOT_RUN";
+  code: string;
+}
+
+export interface PassportValidation {
+  fields: Record<PassportField, { status: ComparisonStatus; code: string }>;
+  comparison_status: ComparisonStatus;
+  mrz_structure: ValidationFinding;
+  expiration: "EXPIRED" | "NOT_EXPIRED" | "INCONCLUSIVE";
+  reference_date: string;
+  birth_date: string | null;
+  issue_date: string | null;
+  expiry_date: string | null;
+  date_checks: Record<string, ValidationFinding>;
+}
+
 export interface FieldComparison {
   field: string;
   viz: string;
   mrz: string;
-  status: "Matched" | "Mismatched" | "Unavailable" | "Unexamined";
+  status: "Matched" | "Mismatched" | "Inconclusive" | "Not applicable" | "Not run" | "Unavailable" | "Unexamined";
+  detail?: string;
 }
 
 export interface RiskFactor {
@@ -38,6 +61,7 @@ export interface ScanApiResponse {
   cross_check_mismatches: string[] | null;
   field_cross_check_results?: Record<"document_number" | "dob" | "expiry" | "sex", boolean | null> | null;
   field_cross_check_passed: boolean | null;
+  passport_validation?: PassportValidation | null;
 
   tampering_score: number | null;
   ela_heatmap_base64: string | null;

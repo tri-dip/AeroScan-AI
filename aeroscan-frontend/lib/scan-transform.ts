@@ -1,7 +1,40 @@
-import type { FieldComparison, RiskFactor, ScanApiResponse, TamperedRegion } from "./types";
+import type { ComparisonStatus, PassportField, FieldComparison, RiskFactor, ScanApiResponse, TamperedRegion } from "./types";
 
 function display(value: string | null | undefined): string {
   return value?.trim() || "—";
+}
+
+const labels: Record<ComparisonStatus, FieldComparison["status"]> = {
+  MATCHED: "Matched", MISMATCHED: "Mismatched", INCONCLUSIVE: "Inconclusive",
+  NOT_APPLICABLE: "Not applicable", NOT_RUN: "Not run",
+};
+
+const details: Record<string, string> = {
+  POSSIBLE_TRUNCATION: "The MRZ may have shortened this name.",
+  UNSUPPORTED_NAME: "The name cannot be normalized reliably.",
+  TRANSLITERATION_UNCERTAIN: "Transliteration is uncertain.",
+  MISSING_NAME: "Name missing on one or both sides.",
+  MISSING_NATIONALITY: "Nationality missing on one or both sides.",
+  UNKNOWN_NATIONALITY: "Nationality is unspecified.",
+  UNSUPPORTED_NATIONALITY: "Unsupported nationality label or code.",
+  MISSING_PERSONAL_NUMBER: "Number missing on one side.",
+  UNSUPPORTED_PERSONAL_NUMBER: "Number format cannot be compared.",
+  PRINTED_DATES_CONFLICT: "Printed date readings conflict.",
+};
+
+const dateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+});
+
+export function fullDate(iso?: string | null) {
+  return iso ? dateFormat.format(new Date(iso)) : undefined;
+}
+
+export function comparisonBadge(status?: ComparisonStatus): Pick<RiskFactor, "status" | "statusLabel"> {
+  return {
+    status: status === "MATCHED" ? "pass" : status === "MISMATCHED" ? "fail" : "unavailable",
+    statusLabel: status ? labels[status] : "Unavailable",
+  };
 }
 
 function outcome(value: boolean | null | undefined): FieldComparison["status"] {
@@ -13,20 +46,29 @@ export function buildFieldComparisons(res: ScanApiResponse): FieldComparison[] {
   const viz = res.viz_data ?? {};
   const mrz = res.mrz_decoded ?? {};
   const checks = res.field_cross_check_results;
-  if (!res.viz_data && !res.mrz_decoded) return [];
+  const review = res.passport_validation;
+  if (!review && !res.viz_data && !res.mrz_decoded) return [];
+
+  function row(field: string, key: PassportField, decoded: string, formatted?: string): FieldComparison {
+    const finding = review?.fields[key];
+    const legacy = key === "document_number" || key === "dob" || key === "expiry" || key === "sex"
+      ? outcome(checks?.[key]) : "Unexamined";
+    return {
+      field, viz: formatted ?? display(viz[key]), mrz: display(mrz[decoded]),
+      status: finding ? labels[finding.status] : review ? "Unavailable" : legacy,
+      detail: finding && details[finding.code],
+    };
+  }
 
   return [
-    { field: "Surname", viz: display(viz.last_name), mrz: display(mrz.surname), status: "Unexamined" },
-    { field: "Given Names", viz: display(viz.first_name), mrz: display(mrz.given_names), status: "Unexamined" },
-    {
-      field: "Document No.", viz: display(viz.document_number), mrz: display(mrz.document_number),
-      status: outcome(checks?.document_number),
-    },
-    { field: "Nationality", viz: "—", mrz: display(mrz.nationality), status: "Unexamined" },
-    { field: "Date of Birth", viz: display(viz.dob), mrz: display(mrz.date_of_birth), status: outcome(checks?.dob) },
-    { field: "Sex", viz: display(viz.sex), mrz: display(mrz.sex), status: outcome(checks?.sex) },
-    { field: "Date of Expiry", viz: display(viz.expiry), mrz: display(mrz.date_of_expiry), status: outcome(checks?.expiry) },
-    { field: "Personal No.", viz: "—", mrz: display(mrz.personal_number), status: "Unexamined" },
+    row("Surname", "last_name", "surname"),
+    row("Given Names", "first_name", "given_names"),
+    row("Document No.", "document_number", "document_number"),
+    row("Nationality", "nationality", "nationality"),
+    row("Date of Birth", "dob", "date_of_birth", fullDate(review?.birth_date)),
+    row("Sex", "sex", "sex"),
+    row("Date of Expiry", "expiry", "date_of_expiry", fullDate(review?.expiry_date)),
+    row("Personal No.", "personal_number", "personal_number"),
   ];
 }
 
@@ -36,16 +78,12 @@ export function checkStatus(passed: boolean | null | undefined): RiskFactor["sta
 }
 
 export function buildRiskFactors(res: ScanApiResponse): RiskFactor[] {
-  const mismatchCount = res.cross_check_mismatches?.length ?? 0;
+  const summary = res.passport_validation?.comparison_status;
   const checksum = res.mrz_checksum_valid;
-  const agreement = res.field_cross_check_passed;
-  let comparison = "Field comparison incomplete";
-  if (agreement === true) comparison = "All four checked fields agree";
-  if (agreement === false) {
-    comparison = mismatchCount
-      ? `${mismatchCount} field mismatch${mismatchCount === 1 ? "" : "es"} detected`
-      : "Field mismatch detected";
-  }
+  const comparison = summary === "MATCHED" ? "All applicable fields agree"
+    : summary === "MISMATCHED" ? "Review differences in Document validation"
+    : summary === "NOT_RUN" ? "Field comparisons were not run"
+    : summary ? "Field comparison incomplete" : "Expanded comparison unavailable";
 
   return [
     {
@@ -58,7 +96,7 @@ export function buildRiskFactors(res: ScanApiResponse): RiskFactor[] {
       label: "Printed and MRZ fields",
       detail: comparison,
       score: null,
-      status: checkStatus(agreement),
+      ...comparisonBadge(summary),
     },
     {
       label: "Face comparison",

@@ -1,5 +1,6 @@
 import type { ScanApiResponse } from "@/lib/types";
 import { buildForensicsFactor, buildRiskFactors, checkStatus, mapDecision } from "@/lib/scan-transform";
+import { Expiration } from "./DateChecks";
 import Status from "./Status";
 
 const decisions = { approve: "Approve", inspect: "Manual review", reject: "Reject" };
@@ -14,10 +15,11 @@ export function Summary({ result }: { result: ScanApiResponse }) {
         <div><dt className="muted">Prototype risk score</dt>
           <dd className="mt-1 font-semibold">{result.risk_score == null ? "Unavailable" : result.risk_score + " / 100"}
             {result.risk_level && " · " + levels[result.risk_level]}</dd></div>
-        <div><dt className="muted">API recommendation</dt>
+        <div><dt className="muted">Legacy recommendation</dt>
           <dd className="mt-1 font-semibold">{decision ? decisions[decision] : "Unavailable"}</dd></div>
       </dl>
-      <p className="muted">These estimates require human review. They cannot establish authenticity or authorize a decision.</p>
+      <p className="muted">The legacy score excludes name, nationality, personal number, expiration and date plausibility findings. Review the checks separately. These estimates cannot establish authenticity or authorize a decision.</p>
+      {result.passport_validation && <div className="mt-4 border-y py-4"><Expiration review={result.passport_validation} /></div>}
       <ul className="mt-3 divide-y">
         {buildRiskFactors(result).map(factor =>
           <li key={factor.label} className="flex flex-wrap items-center justify-between gap-3 py-4 last:pb-0">

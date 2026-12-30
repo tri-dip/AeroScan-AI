@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { buildFieldComparisons, buildRiskFactors, buildTamperedRegions, mapDecision } from "../lib/scan-transform.ts";
+import { buildFieldComparisons, buildRiskFactors, buildTamperedRegions, fullDate, mapDecision } from "../lib/scan-transform.ts";
 
 import { checkHealth, scanDocument } from "../lib/api.ts";
 import { imageError } from "../lib/images.ts";
@@ -13,12 +13,12 @@ const complete = {
   field_cross_check_results: { document_number: true, dob: true, expiry: true, sex: true },
 };
 
-test("complete scan uses server outcomes and leaves display-only rows unexamined", () => {
+test("legacy response keeps its four results without claiming an expanded comparison", () => {
   const fields = buildFieldComparisons(complete);
   assert.equal(fields.filter((row) => row.status === "Matched").length, 4);
   assert.equal(fields.filter((row) => row.status === "Unexamined").length, 4);
   assert.equal(mapDecision(complete.final_decision), "approve");
-  assert.deepEqual(buildRiskFactors(complete).map((factor) => factor.status), ["pass", "pass", "pass", "pass"]);
+  assert.deepEqual(buildRiskFactors(complete).map((factor) => factor.status), ["pass", "unavailable", "pass", "pass"]);
 });
 
 test("a server mismatch survives an unavailable comparison", () => {
@@ -115,4 +115,55 @@ test("portrait findings use image coordinates and never infer confidence", () =>
   const skipped = buildRiskFactors({ ...complete, flags: ["PHOTO_SPLICE_CHECK_SKIPPED"] })[3];
   assert.equal(skipped.status, "warn");
   assert.match(skipped.detail, /skipped/);
+});
+
+
+test("expanded rows show each server status even when visible strings agree", () => {
+  const fields = {
+    last_name: { status: "MISMATCHED" },
+    first_name: { status: "INCONCLUSIVE", code: "POSSIBLE_TRUNCATION" },
+    document_number: { status: "MATCHED" },
+    nationality: { status: "MATCHED" },
+    dob: { status: "MATCHED" },
+    sex: { status: "NOT_RUN" },
+    expiry: { status: "MATCHED" },
+    personal_number: { status: "NOT_APPLICABLE" },
+  };
+  const result = {
+    ...complete, viz_data: { ...complete.viz_data, nationality: "INDIAN" },
+    passport_validation: { fields, comparison_status: "MISMATCHED", birth_date: "2000-01-01" },
+  };
+  const rows = buildFieldComparisons(result);
+  assert.deepEqual(rows.map(row => row.status), ["Mismatched", "Inconclusive", "Matched", "Matched",
+    "Matched", "Not run", "Matched", "Not applicable"]);
+  assert.match(rows[1].detail, /shortened/);
+  assert.equal(rows[3].viz, "INDIAN");
+  assert.equal(rows[4].viz, "1 Jan 2000");
+  assert.equal(rows[4].mrz, "000101");
+  assert.equal(rows[6].viz, complete.viz_data.expiry);
+  assert.equal(buildRiskFactors(result)[1].status, "fail");
+});
+
+test("expanded summary supersedes the legacy pass and never resolves dates in the browser", () => {
+  for (const [comparison_status, expected] of [["MATCHED", "pass"], ["MISMATCHED", "fail"],
+    ["NOT_RUN", "unavailable"], ["INCONCLUSIVE", "unavailable"], ["NOT_APPLICABLE", "unavailable"]]) {
+    const result = { ...complete, passport_validation: { comparison_status } };
+    const summary = buildRiskFactors(result)[1];
+    assert.equal(summary.status, expected);
+    assert.equal(summary.statusLabel.toUpperCase().replaceAll(" ", "_"), comparison_status);
+  }
+  assert.equal(fullDate(null), undefined);
+  assert.equal(fullDate("2024-02-29"), "29 Feb 2024");
+});
+
+test("unreadable MRZ retains printed nationality and personal number without a match", () => {
+  const result = {
+    ...complete, mrz_decoded: null, viz_data: { nationality: "INDIAN", personal_number: "TEST" },
+    passport_validation: { fields: { nationality: {status: "NOT_RUN"}, personal_number: {status: "NOT_RUN"} } },
+  };
+  const rows = buildFieldComparisons(result);
+  assert.equal(rows[7].viz, "TEST");
+  assert.equal(rows[7].status, "Not run");
+  assert.equal(rows[3].mrz, "—");
+  assert.equal(rows[3].status, "Not run");
 });

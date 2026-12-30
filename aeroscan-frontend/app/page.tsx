@@ -4,7 +4,7 @@ import PassportArt from "@/components/PassportArt";
 
 const capabilities = [
   { title: "Data extraction", icon: FileScan, color: "bg-cyan-50 text-cyan-700", detail: "Read printed fields and the machine-readable zone (MRZ)." },
-  { title: "Document validation", icon: ListChecks, color: "bg-blue-50 text-blue-700", detail: "Check MRZ digits and compare four printed fields." },
+  { title: "Document validation", icon: ListChecks, color: "bg-blue-50 text-blue-700", detail: "Compare passport fields and check dates and MRZ digits." },
   { title: "Face comparison", icon: ScanFace, color: "bg-violet-50 text-violet-700", detail: "Compare the passport portrait with a selfie." },
   { title: "Image forensics", icon: ImageIcon, color: "bg-teal-50 text-teal-700", detail: "Inspect compression, noise and portrait boundaries." },
 ];

@@ -40,7 +40,7 @@ export default function Results({ result, document, selfie }: { result: ScanApiR
         <div className="mt-4 space-y-2">
           <p>Document type · {result.document_type || "Passport (default)"}</p>
           {result.station_id && <p>Station ID · {result.station_id}</p>}
-          <p>Backend summary · {result.risk_brief || "Unavailable"}</p>
+          <p>Legacy scoring summary · {result.risk_brief || "Unavailable"}</p>
           <p>Flags · {result.flags.join(", ") || "None reported"}</p>
           <p>Portrait coordinates (pixels) · {result.face_match_bbox?.join(", ") || "Unavailable"}</p>
           <p>Processing trace · {result.node_trace.join(", ") || "Unavailable"}</p>
