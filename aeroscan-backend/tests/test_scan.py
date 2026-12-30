@@ -15,7 +15,12 @@ from PIL import Image
 with patch("dotenv.load_dotenv"):
     from app.main import app
 
+from app.documents.registry import resolve
+from app.evidence import Evidence, Status
 from app.graph import workflow
+from app.graph.state import ScanInput
+from app.schemas.api_models import ScanResponse
+from app.schemas.response_adapter import to_response
 from app.graph.nodes.supervisor_node import assess_risk
 from app.services import ocr_service
 from app.services.ela_services import ELAAnalysisError, analyze_tampering
@@ -374,3 +379,115 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual((result["risk_score"], result["risk_level"], result["final_decision"]),
                              (score, tier, decision))
+
+
+    async def test_dispatch_and_metadata_echo(self):
+        handler = resolve(None)
+        self.assertIs(handler, resolve(" PaSSport "))
+        with patch.object(handler, "extract", wraps=handler.extract) as extract, \
+             patch.object(handler, "validate", wraps=handler.validate) as validate:
+            for hint in (None, "passport", " PaSSport "):
+                data = {} if hint is None else {"document_type": hint}
+                response = await self.client.post(FIXTURE["route"], files=FILES, data=data)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["document_type"], hint)
+                self.assertEqual(response.json()["risk_score"], 3)
+            self.assertEqual(extract.await_count, 3)
+            self.assertEqual(validate.call_count, 3)
+
+    async def test_unsupported_type_never_invokes_graph(self):
+        with patch("app.api.scan_router.scan_graph.ainvoke") as invoke:
+            for hint in ("private details", " ", ""):
+                response = await self.client.post(
+                    FIXTURE["route"], files=FILES, data={"document_type": hint},
+                )
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json(), {"detail": "Unsupported document type."})
+            invoke.assert_not_called()
+        for service in (self.ocr, self.face, self.bbox, self.ela):
+            service.assert_not_awaited()
+
+    def initial(self, image=b"document stub", selfie=b"selfie stub"):
+        return {"input": ScanInput("synthetic.png", image, selfie, "passport", None, None)}
+
+    async def test_concurrent_graph_results_and_adapter(self):
+        async def compare(image, selfie):
+            await asyncio.sleep(0)
+            if image == b"other":
+                return FaceMatchResult(50, False, 0, [1, 2, 3, 4])
+            return self.face.return_value
+
+        self.face.side_effect = compare
+        states = await asyncio.gather(*(
+            workflow.scan_graph.ainvoke(self.initial(image)) for image in (b"other", b"document stub")
+        ))
+        self.assertEqual(states[0]["flags"], ["FACE_MATCH_FAILED"])
+        self.assertEqual(states[0]["forensics"].anomalies, ())
+        self.assertEqual(states[1]["flags"], [])
+        self.assertIsNot(states[0]["validation"].fields, states[1]["validation"].fields)
+        self.bbox.assert_not_awaited()
+        for state in states:
+            trace = state["node_trace"]
+            self.assertCountEqual(trace, [
+                "extraction_node", "validation_node", "biometrics_node", "forensics_node", "supervisor_node",
+            ])
+            self.assertLess(trace.index("biometrics_node"), trace.index("forensics_node"))
+            self.assertEqual(trace[-1], "supervisor_node")
+            public = to_response(state)
+            self.assertEqual(len(public.model_dump()), 24)
+            for private in ("document stub", "selfie stub", "payload", "embedding", "biometrics",
+                            self.data["mrz_line1"], self.data["mrz_line2"]):
+                self.assertNotIn(private, public.model_dump_json())
+
+    async def test_join_after_expected_failures(self):
+        self.ocr.side_effect = TimeoutError()
+        self.face.side_effect = FaceServiceError()
+        self.ela.side_effect = ELAAnalysisError()
+        supervisor = Mock(wraps=workflow.supervisor_node)
+        with patch.object(workflow, "supervisor_node", supervisor):
+            graph = workflow.build_scan_graph()
+        with self.assertLogs("app", level="WARNING"):
+            state = await graph.ainvoke(self.initial())
+        supervisor.assert_called_once()
+        joined = supervisor.call_args.args[0]
+        self.assertEqual(joined["document"].status, "error")
+        self.assertEqual(joined["validation"].checksum.status, Status.NOT_RUN)
+        self.assertEqual(joined["biometrics"].match.status, Status.ERROR)
+        self.assertEqual(joined["forensics"].ela.status, Status.ERROR)
+        self.assertIsNone(joined["forensics"].ela.measurement)
+        self.assertCountEqual(state["flags"], [
+            "EXTRACTION_FAILED", "MRZ_UNAVAILABLE", "FACE_MATCH_ERROR", "ELA_ANALYSIS_ERROR",
+        ])
+        self.assert_incomplete(state["assessment"])
+        self.bbox.assert_awaited_once_with(b"document stub")
+        self.ela.assert_awaited_once_with(b"document stub", face_bbox=[1, 2, 3, 4])
+
+    async def test_evidence_mapping_and_skipped_face(self):
+        for status in Status:
+            check = Evidence("test", "validation", status, "fixture", "SYNTHETIC")
+            self.assertIs(check.outcome, {Status.PASS: True, Status.FAIL: False}.get(status))
+        self.data.update(viz_dob=None, viz_sex="F")
+        self.ela.return_value["tampering_flags"] = ["PHOTO_ELA_MISMATCH"]
+        state = await workflow.scan_graph.ainvoke(self.initial(selfie=b""))
+        self.face.assert_not_awaited()
+        self.bbox.assert_awaited_once()
+        self.assertEqual(state["biometrics"].match.status, Status.NOT_RUN)
+        checks = state["validation"]
+        self.assertEqual(checks.fields["dob"].status, Status.INCONCLUSIVE)
+        self.assertEqual(checks.fields["sex"].status, Status.FAIL)
+        self.assertEqual(checks.comparison.status, Status.FAIL)
+        self.assertEqual(checks.checksum.status, Status.PASS)
+        image = state["forensics"]
+        self.assertEqual(image.ela.measurement, 10)
+        self.assertEqual(image.anomalies[0].code, "PHOTO_ELA_MISMATCH")
+        self.assertEqual(image.anomalies[0].status, Status.FAIL)
+        self.assert_incomplete(state["assessment"])
+
+    def test_frontend_response_keys(self):
+        import re
+
+        types = Path(__file__).resolve().parents[2] / "aeroscan-frontend/lib/types.ts"
+        interface = types.read_text(encoding="utf8").split("interface ScanApiResponse {")[1].split("}")[0]
+        keys = re.findall(r"^  (\w+)\??:", interface, flags=re.MULTILINE)
+        self.assertEqual(len(keys), 24)
+        self.assertCountEqual(keys, ScanResponse.model_fields)
