@@ -2,11 +2,11 @@
 
 ## 1. Purpose and scope
 
-This is the repository-level handoff for coding agents (including Codex). It reflects the passport-only Stage 2.5 checkout verified on 2026-12-30. The source in the working checkout is authoritative if it changes. This file is context, not authorization to implement every item in the roadmap.
+This is the repository-level handoff for coding agents (including Codex). It reflects the passport-only Stage 2.6 checkout verified on 2026-12-30. The source in the working checkout is authoritative if it changes. This file is context, not authorization to implement every item in the roadmap.
 
 AeroScan AI is a prototype AI-assisted identity-document screening and forensic review application. It combines document text extraction, machine-readable-zone (MRZ) integrity checks, document/selfie face comparison, image anomaly analysis and a rule-based risk recommendation for a human reviewer. It is not a validated border-control product or an authoritative identity or fraud determination system.
 
-**Current scope** is complete through the Stage 2.5 frontend redesign. Stop here until the owner authorizes another task. Do not implement additional features, change dependencies, refactor or deploy until a separate task is given. The owner has expressed future interest in biometric features, facial geometric/golden-ratio measurements, eye color, embedding persistence and retrieval-augmented generation (RAG). The details and priorities are not yet agreed.
+**Current scope** is complete through Stage 2.6 passport validation. Stop here until the owner authorizes another task. Do not implement additional features, change dependencies, refactor or deploy until a separate task is given. The owner has expressed future interest in biometric features, facial geometric/golden-ratio measurements, eye color, embedding persistence and retrieval-augmented generation (RAG). The details and priorities are not yet agreed.
 
 ## 2. Repository map
 
@@ -63,7 +63,7 @@ AeroScan-AI/
     └── README.md
 ```
 
-See `AeroScan-Stage-2-Report.md` for backend verification and `AeroScan-Stage-2.5-Report.md` for frontend changes and synthetic screenshots.
+See `AeroScan-Stage-2-Report.md` for backend verification and `AeroScan-Stage-2.5-Report.md` for frontend changes and synthetic screenshots. See `AeroScan-Stage-2.6-Report.md` for the expanded passport checks and API migration.
 
 No application database, ORM, schema migrations, vector store, retrieval layer or authentication module was found in the source snapshot. Generated directories and dependency trees are not application source. The uploaded ZIP also contains `.git`, `.venv`, `node_modules`, build/cache files, and a backend `.env`; do not distribute these unnecessarily. Secret values were not inspected or copied into this file.
 
@@ -134,7 +134,7 @@ The graph is compiled once in `app/graph/workflow.py`. Preserve explicit converg
 | Forensics | `forensics` with ELA availability and measurement, portrait status, findings and heatmap |
 | Supervisor | `assessment` with score, level, brief and legacy recommendation |
 
-`app/evidence.py` holds the shared typed check contract. PASS and FAIL map to true and false. INCONCLUSIVE, ERROR, NOT_APPLICABLE and NOT_RUN map to null. Availability alone establishes no anomaly verdict. `app/schemas/response_adapter.py` maps nested results to 24 public fields, including `mrz_data: null`. The five internal trace entries project to the legacy four public stages. Never rely on parallel order for timing.
+`app/evidence.py` holds the shared typed check contract. PASS and FAIL map to true and false. INCONCLUSIVE, ERROR, NOT_APPLICABLE and NOT_RUN map to null. Availability alone establishes no anomaly verdict. `app/schemas/response_adapter.py` maps nested results to 25 public fields, including `mrz_data: null`. The five internal trace entries project to the legacy four public stages. Never rely on parallel order for timing.
 
 ### Extraction (`extraction_node.py`, `ocr_service.py`)
 
@@ -142,15 +142,17 @@ The graph is compiled once in `app/graph/workflow.py`. Preserve explicit converg
 - Model configured as `gemini-3.5-flash`, temperature 0, 60-second timeout, JSON structured response with Pydantic `DocumentExtraction`. This identifier is a source observation, not a verified service availability claim.
 - `GEMINI_API_KEY` must be present in the environment. The service guesses image MIME from signature and uses a JPEG fallback.
 - The prompt directs the model to independently transcribe printed VIZ and MRZ, including preserving disagreements rather than reconciling them. This is one model call, so independence is requested but not guaranteed.
-- VIZ output: `first_name`, `last_name`, `document_number`, `dob`, `expiry`, `sex`. Dates requested as `YYMMDD`. Raw MRZ output: `mrz_line1`, `mrz_line2`.
-- TD3 checks require two structurally valid 44-character lines after spacing and ASCII case normalization. Partial OCR retains readable printed fields. Extraction is presently TD3 passport-specific despite broader labels in the UI.
+- VIZ output: `first_name`, `last_name`, `document_number`, `dob`, `expiry`, `sex`. Printed nationality and personal number are nullable. Short dates use `YYMMDD`. The schema also requests independently visible four-digit-year birth and expiry dates and an optional issue date. Never guess a century or use MRZ values to fill VIZ gaps. Raw MRZ output: `mrz_line1`, `mrz_line2`.
+- TD3 checks require two structurally valid 44-character lines after spacing and ASCII case normalization. Partial OCR retains readable printed fields. Extraction is presently TD3 passport-specific and the UI exposes only Passport.
 - `OCRExtractionError` yields `EXTRACTION_FAILED`, an error message, null VIZ/MRZ and trace. Other stages still run.
 
 ### Validation (`validation_node.py`, `mrz_service.py`)
 
 - `decode_mrz(line1, line2)` parses TD3 fields including country, names, document number, nationality, DOB, sex, expiry and personal number.
 - `validate_mrz_checksums(line2)` validates document number, DOB, expiry and composite check digits with the MRZ character-value and cyclic-weight algorithm.
-- `cross_verify_viz_and_mrz(viz_data, decoded)` currently checks document number, DOB, expiry and sex; strips whitespace/hyphens and uppercases. Absent pairs yield null. Any disagreement yields false overall, even alongside a missing field. Only four matches yield true. Names are not part of the backend cross-check today.
+- `cross_verify_viz_and_mrz(viz_data, decoded)` currently checks document number, DOB, expiry and sex; strips whitespace/hyphens and uppercases. Absent pairs yield null. Any disagreement yields false overall, even alongside a missing field. Only four matches yield true. These four comparisons feed the legacy scoring policy and legacy response keys only.
+- The Stage 2.6 passport handler also uses `app/documents/passport/comparisons.py` and `dates.py`. The additive `passport_validation` object supplies eight field outcomes and the authoritative review summary, structure, calendar checks, chronology, reference date and expiration. Preserve the independent printed and decoded observations. Normalize names only for comparison. Ambiguous truncation, unsupported transliteration and unknown nationality are inconclusive. An absent personal number on both sides is not applicable.
+- Expiration uses a reliable full printed expiry against the server date (injectable in tests). The expiry day itself is included. Ambiguous centuries cannot establish expiration or chronological ordering. These findings add no score weights.
 - Missing or malformed MRZ leaves the checks unavailable.
 - Checksum consistency only establishes mathematical consistency, not document authenticity, issuance, ownership, validity dates or revocation status.
 - Only passport is registered. TD1/TD2, visas and different document layouts are not implemented.
@@ -187,7 +189,7 @@ The supervisor delegates to `app/graph/assessment.py`. Incomplete required check
 
 The shared shell exposes Overview and New Scan only. It checks GET /health on mount and user refresh. This is a snapshot of API connectivity. The client controller in app/scan/page.tsx uses a discriminated union for type, upload, selfie, preview, processing, error and results. It uses local React state with no persistent storage or global store. Retry resubmits both inputs. The browser receives no live graph events.
 
-lib/api.ts reads NEXT_PUBLIC_API_BASE_URL or defaults to http://localhost:8000. Keep the browser-generated multipart boundary and the existing file and selfie names. lib/images.ts handles image limits and URL cleanup. lib/types.ts mirrors the public response. lib/scan-transform.ts consumes server tri-state outcomes and image findings. Components in components/results render the supplied risk tier and recommendation without deriving thresholds. The original image and heatmap share the same coordinate container. Only explicit portrait anomaly flags can produce an outline.
+lib/api.ts reads NEXT_PUBLIC_API_BASE_URL or defaults to http://localhost:8000. Keep the browser-generated multipart boundary and the existing file and selfie names. lib/images.ts handles image limits and URL cleanup. lib/types.ts mirrors the public response. lib/scan-transform.ts presents passport_validation fields and comparison_status directly. Older four-field APIs cannot establish expanded agreement. DateChecks.tsx displays calendar, chronology and expiration independently. Do not implement comparison or century inference in the UI. Components in components/results render the supplied risk tier and recommendation without deriving thresholds. The original image and heatmap share the same coordinate container. Only explicit portrait anomaly flags can produce an outline.
 
 **API change checklist:** if adding a public field, review all of `graph/state.py`, producing node/service, `schemas/api_models.py`, `lib/types.ts`, `lib/scan-transform.ts`, relevant UI components, and contract tests. Preserve optional/null semantics. Internal-only fields must remain out of public response. Avoid sending image bytes or embeddings to the browser.
 
@@ -264,8 +266,8 @@ These are static-review findings or hypotheses, not reproduced production incide
 | Bounding boxes | The face box may cover only part of the printed portrait. Check orientation and alignment on authorized images. |
 | Image robustness | Declared MIME is trusted before reading all bytes; no central pixel/dimension limits or robust preflight decode. Small or unusable images can leave checks unavailable. |
 | Resource limits | No end-to-end scan deadline or guaranteed server cancellation. Model startup can be expensive. |
-| OCR | One LLM response may misread or normalize text despite instructions. Date semantics, unsupported documents, prompt injection embedded in images and extraction uncertainty need handling. |
-| MRZ | TD3 only; no separate personal-number check, calendar/expiry validation or authoritative document verification. |
+| OCR | One LLM response may misread or normalize text despite instructions. Ambiguous dates, unsupported scripts, unsupported documents, prompt injection embedded in images and extraction uncertainty need handling. |
+| MRZ | TD3 only. Personal-number comparison assumes the optional data represents that number when paired with an explicit printed value. No separate optional-data check digit or authoritative verification. |
 | Data/privacy | Document image goes to a third-party API; identity fields, file names and heatmaps may contain sensitive data; no auth, access control or retention policy. |
 | Connectivity | The health check only covers process reachability at last refresh. |
 | Persistence | No IDs tied to stored cases, migrations, decision history, audit or real database search. |
@@ -286,6 +288,8 @@ The following are ideas to discuss in later conversations. No database, specific
 Important boundaries for this high-stakes prototype: no covert collection, population-scale identification, biometric watchlist matching, tracking, or automated decisions affecting access, rights or movement. Keep work in authorized development environments with synthetic or explicitly permitted data. Treat new modules as separate from the decision-making system unless a safe, legitimate and validated scope has been independently established.
 
 ## 11. Instructions for future Codex work
+
+- Unless the owner gives different instructions, commit completed, verified work on `stage-2` without waiting for another confirmation. Group related files into focused conventional commits. Preserve unrelated changes and keep generated files and secrets out of Git. Never force push or merge into main.
 
 - Read this file as orientation; inspect the current files relevant to the user's specific task. If this snapshot disagrees with current code, call out the discrepancy and follow the verified source.
 - Keep implementation scoped to the requested feature. Avoid speculative rewrites, unrequested schema migrations, new integrations or dependency changes.
