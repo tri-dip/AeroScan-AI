@@ -10,6 +10,8 @@ class PrintedFields:
     dob: str | None
     expiry: str | None
     sex: str | None
+    nationality: str | None = None
+    personal_number: str | None = None
 
 
 @dataclass(frozen=True)

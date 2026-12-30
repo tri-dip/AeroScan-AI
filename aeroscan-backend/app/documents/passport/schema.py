@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class DocumentExtraction(BaseModel):
@@ -26,6 +26,21 @@ class DocumentExtraction(BaseModel):
         None,
         description="Sex exactly as printed on the visual data page: 'M', 'F', or 'X'. NOT read from the MRZ.",
     )
+    viz_nationality: str | None = Field(
+        None, description="Holder's printed nationality verbatim, never the issuer or MRZ nationality."
+    )
+    viz_personal_number: str | None = Field(
+        None, description="Printed personal number only if explicitly present. Never use the passport number."
+    )
+    viz_dob_full: str | None = Field(
+        None, description="Printed birth date as YYYY-MM-DD only if all four year digits are visible."
+    )
+    viz_expiry_full: str | None = Field(
+        None, description="Printed expiry as YYYY-MM-DD only if all four year digits are visible."
+    )
+    viz_issue_date: str | None = Field(
+        None, description="Printed issue date as YYYY-MM-DD or YYMMDD when only two year digits are printed."
+    )
     mrz_line1: str | None = Field(
         None,
         description="Exact first line of the Machine Readable Zone (MRZ), transcribed character-for-character including every '<' filler character. 44 characters for a TD3 (passport) document.",
@@ -34,6 +49,12 @@ class DocumentExtraction(BaseModel):
         None,
         description="Exact second line of the Machine Readable Zone (MRZ), transcribed character-for-character including every '<' filler character. 44 characters for a TD3 (passport) document.",
     )
+
+    @field_validator("*")
+    @classmethod
+    def blank_is_missing(cls, value: str | None) -> str | None:
+        # Keep nonblank observations verbatim, especially original printed names.
+        return value if value and value.strip() else None
 
 
 EXTRACTION_PROMPT = (
@@ -44,7 +65,12 @@ EXTRACTION_PROMPT = (
     "disagree with each other.\n\n"
     "1) VISUAL INSPECTION ZONE (VIZ): Read the printed, human-readable fields on the "
     "data page - given name(s), surname, document number, date of birth, expiry date, "
-    "and sex. Convert both dates to YYMMDD format. Read these values from the printed "
+    "sex, nationality, optional personal number and issue date. Preserve name spelling, "
+    "accents, punctuation and component order. Do not transliterate or abbreviate names. "
+    "Never substitute the issuer for nationality or a document number for a personal number. "
+    "Use YYMMDD for viz_dob and viz_expiry. Also transcribe viz_dob_full and viz_expiry_full "
+    "as YYYY-MM-DD only when the full year is independently visible in print. Never guess a "
+    "century. Leave absent, ambiguous or unreadable fields null. Read these values from the printed "
     "text itself - do NOT copy or infer them from the MRZ.\n\n"
     "2) MACHINE READABLE ZONE (MRZ): Transcribe the 2-line MRZ printed at the bottom of "
     "the document EXACTLY as printed, character for character, including every '<' "

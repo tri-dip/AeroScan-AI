@@ -1,7 +1,44 @@
 from dataclasses import asdict
 
+from app.documents.passport.handler import PassportChecks
+from app.evidence import Evidence, Status
 from app.graph.state import ScanState
-from app.schemas.api_models import ScanResponse
+from app.schemas.api_models import (
+    ComparisonStatus, FieldResult, PassportFields, PassportValidation, ScanResponse, ValidationFinding,
+)
+
+_COMPARISON: dict[Status, ComparisonStatus] = {
+    Status.PASS: "MATCHED",
+    Status.FAIL: "MISMATCHED",
+    Status.INCONCLUSIVE: "INCONCLUSIVE",
+    Status.NOT_APPLICABLE: "NOT_APPLICABLE",
+    Status.NOT_RUN: "NOT_RUN",
+    Status.ERROR: "NOT_RUN",  # Processing errors remain separate in errors.
+}
+
+
+def _finding(check: Evidence) -> ValidationFinding:
+    return ValidationFinding(status=check.status.value, code=check.code)
+
+
+def _passport_validation(checks: PassportChecks) -> PassportValidation:
+    dates = checks.dates
+    fields = {
+        name: FieldResult(status=_COMPARISON[check.status], code=check.code)
+        for name, check in checks.fields.items()
+    }
+    expiration = {Status.PASS: "NOT_EXPIRED", Status.FAIL: "EXPIRED"}
+    return PassportValidation(
+        fields=PassportFields(**fields),
+        comparison_status=_COMPARISON[checks.overall],
+        mrz_structure=_finding(checks.structure),
+        expiration=expiration.get(dates.expiration.status, "INCONCLUSIVE"),
+        reference_date=dates.reference,
+        birth_date=dates.birth,
+        issue_date=dates.issue,
+        expiry_date=dates.expiry,
+        date_checks={key: _finding(check) for key, check in dates.checks.items()},
+    )
 
 
 def to_response(state: ScanState) -> ScanResponse:
@@ -21,10 +58,8 @@ def to_response(state: ScanState) -> ScanResponse:
         mrz_checksum_valid=checks.checksum.outcome,
         mrz_checksum_results=checks.digits,
         cross_check_mismatches=checks.mismatches,
-        field_cross_check_results=(
-            {key: check.outcome for key, check in checks.fields.items()}
-            if checks.fields is not None else None
-        ),
+        field_cross_check_results=checks.legacy_fields,
+        passport_validation=_passport_validation(checks),
         field_cross_check_passed=checks.comparison.outcome,
         tampering_score=image.ela.measurement,
         ela_heatmap_base64=image.heatmap,

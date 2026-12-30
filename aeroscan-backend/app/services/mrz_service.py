@@ -187,7 +187,7 @@ def decode_mrz(line1: str, line2: str) -> MRZDecodedFields:
     }
 
 
-_CROSS_CHECK_FIELDS = {
+LEGACY_COMPARISONS = {
     "document_number": "document_number",
     "dob": "date_of_birth",
     "expiry": "date_of_expiry",
@@ -203,8 +203,13 @@ def cross_verify_viz_and_mrz(
     viz_data: Dict[str, Any], mrz_data: MRZDecodedFields
 ) -> dict[str, bool | None]:
     results = {}
-    for viz_key, mrz_key in _CROSS_CHECK_FIELDS.items():
+    for viz_key, mrz_key in LEGACY_COMPARISONS.items():
         printed = _normalize_for_compare(viz_data.get(viz_key))
         decoded = _normalize_for_compare(mrz_data.get(mrz_key))
         results[viz_key] = printed == decoded if printed and decoded else None
     return results
+
+
+def name_field_full(line1: str) -> bool:
+    """Only call for a structurally decoded TD3 line. Position 44 can signal truncation."""
+    return _normalize_mrz_line(line1)[-1].isalpha()

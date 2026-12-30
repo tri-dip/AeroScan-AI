@@ -27,6 +27,7 @@ from app.services.ela_services import ELAAnalysisError, analyze_tampering
 from app.services.face_service import FaceMatchResult, FaceServiceError, compare_faces
 
 FIXTURE = json.loads(Path(__file__).with_name("complete_scan.json").read_text())
+PRINTED = {**FIXTURE["response"]["viz_data"], "nationality": None, "personal_number": None}
 BIOMETRICS = "app.graph.nodes.biometrics_node."
 FORENSICS = "app.graph.nodes.forensics_node."
 FILES = {
@@ -98,7 +99,9 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
         })
         # The order of concurrent contributions is immaterial.
         result["node_trace"] = FIXTURE["response"]["node_trace"]
-        self.assertEqual(result, FIXTURE["response"])
+        review = result.pop("passport_validation")
+        self.assertEqual(review["comparison_status"], "INCONCLUSIVE")  # Printed nationality absent.
+        self.assertEqual(result, {**FIXTURE["response"], "viz_data": PRINTED})
         self.ela.assert_awaited_once_with(FILES["file"][1], face_bbox=[10, 20, 30, 40])
 
     async def test_blank_printed_fields(self):
@@ -182,7 +185,7 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
                     result = await self.scan()
                     checksum.assert_not_called()
                 self.assert_incomplete(result)
-                self.assertEqual(result["viz_data"], FIXTURE["response"]["viz_data"])
+                self.assertEqual(result["viz_data"], PRINTED)
                 for field in ("mrz_checksum_valid", "mrz_checksum_results", "field_cross_check_passed"):
                     self.assertIsNone(result[field])
                 self.assertIn("MRZ_UNAVAILABLE" if replacement is None else "MRZ_MALFORMED", result["flags"])
@@ -434,7 +437,7 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(trace.index("biometrics_node"), trace.index("forensics_node"))
             self.assertEqual(trace[-1], "supervisor_node")
             public = to_response(state)
-            self.assertEqual(len(public.model_dump()), 24)
+            self.assertEqual(len(public.model_dump()), 25)
             for private in ("document stub", "selfie stub", "payload", "embedding", "biometrics",
                             self.data["mrz_line1"], self.data["mrz_line2"]):
                 self.assertNotIn(private, public.model_dump_json())
@@ -489,5 +492,49 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
         types = Path(__file__).resolve().parents[2] / "aeroscan-frontend/lib/types.ts"
         interface = types.read_text(encoding="utf8").split("interface ScanApiResponse {")[1].split("}")[0]
         keys = re.findall(r"^  (\w+)\??:", interface, flags=re.MULTILINE)
-        self.assertEqual(len(keys), 24)
+        self.assertEqual(len(keys), 25)
         self.assertCountEqual(keys, ScanResponse.model_fields)
+
+
+    async def test_expanded_review_does_not_change_legacy_score(self):
+        self.data.update(viz_last_name="Other", viz_first_name="Exámple", viz_nationality="INDIAN",
+                         viz_expiry_full="1935-12-31", viz_dob_full="2000-01-01", viz_issue_date="1999-02-01")
+        second = self.data["mrz_line2"]
+        self.data["mrz_line2"] = second[:10] + "IND" + second[13:]
+        result = await self.scan()
+        review = result["passport_validation"]
+        self.assertEqual(result["viz_data"]["first_name"], "Exámple")
+        self.assertEqual(result["mrz_decoded"]["given_names"], "EXAMPLE")
+        self.assertEqual(review["fields"]["last_name"]["status"], "MISMATCHED")
+        self.assertEqual(review["fields"]["first_name"]["status"], "MATCHED")
+        self.assertEqual(review["fields"]["nationality"]["status"], "MATCHED")
+        self.assertEqual(review["comparison_status"], "MISMATCHED")
+        self.assertEqual(review["fields"]["personal_number"]["status"], "NOT_APPLICABLE")
+        self.assertEqual(review["expiration"], "EXPIRED")
+        self.assertEqual(review["date_checks"]["issue_after_birth"]["status"], "FAIL")
+        self.assertEqual(review["date_checks"]["expiry_after_issue"]["status"], "FAIL")
+        self.assertTrue(result["field_cross_check_passed"])
+        self.assertEqual(result["risk_score"], 3)
+        self.assertNotIn("Other", str(review))
+        self.assertNotIn("Exámple", str(review))
+
+    async def test_missing_mrz_preserves_expiration_and_extraction(self):
+        self.data.update(mrz_line1=None, viz_expiry_full="1935-12-31", viz_nationality="INDIAN")
+        result = await self.scan()
+        review = result["passport_validation"]
+        self.assert_incomplete(result)
+        self.assertEqual(result["viz_data"]["nationality"], "INDIAN")
+        self.assertEqual(review["comparison_status"], "NOT_RUN")
+        self.assertEqual(review["mrz_structure"]["status"], "INCONCLUSIVE")
+        self.assertEqual(review["expiration"], "EXPIRED")
+        self.assertEqual({f["status"] for f in review["fields"].values()}, {"NOT_RUN"})
+
+    async def test_ocr_schema_and_unavailable_observations(self):
+        self.data.clear()
+        result = await self.scan()
+        schema = self.ocr.await_args.kwargs["config"].response_schema
+        for key in ("viz_nationality", "viz_personal_number", "viz_dob_full", "viz_expiry_full", "viz_issue_date"):
+            self.assertIn(key, schema.model_fields)
+        self.assertTrue(all(value is None for value in result["viz_data"].values()))
+        self.assertEqual(result["passport_validation"]["expiration"], "INCONCLUSIVE")
+        self.assert_incomplete(result)
