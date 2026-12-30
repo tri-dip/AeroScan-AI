@@ -1,27 +1,12 @@
 import type { Metadata } from "next";
+import Shell from "@/components/Shell";
 import "./globals.css";
-import Sidebar from "@/components/Sidebar";
 
 export const metadata: Metadata = {
-  title: "Sentry Gate | Document Screening",
-  description: "AI-based fake identity and document screening system",
+  title: "AeroScan AI | Document analysis",
+  description: "Passport verification and analysis workspace for human review",
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return (
-    <html lang="en">
-      <body className="font-sans antialiased">
-        <div className="flex h-screen w-full overflow-hidden bg-slate-50">
-          <Sidebar />
-          <main className="flex h-screen flex-1 flex-col overflow-y-auto">
-            {children}
-          </main>
-        </div>
-      </body>
-    </html>
-  );
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return <html lang="en"><body><Shell>{children}</Shell></body></html>;
 }

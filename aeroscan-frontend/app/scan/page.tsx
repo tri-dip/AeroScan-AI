@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Topbar from "@/components/Topbar";
 import DocumentUpload from "@/components/DocumentUpload";
 import SelfieCapture from "@/components/SelfieCapture";
 import ScanningState from "@/components/ScanningState";
@@ -115,21 +114,7 @@ export default function ScanPage() {
 
   return (
     <>
-      <Topbar
-        title="Screening Terminal"
-        subtitle={
-          state === "idle"
-            ? "Awaiting document"
-            : state === "selfie"
-            ? "Awaiting live selfie capture"
-            : state === "scanning"
-            ? "Processing…"
-            : state === "error"
-            ? "Scan failed"
-            : `Case: ${result?.file_name ?? ""}`
-        }
-      />
-
+      <h1>New Scan</h1>
       <div className="flex-1 p-6">
         {state === "idle" && (
           <div className="h-[calc(100vh-8.5rem)] rounded-lg border border-slate-200 bg-white shadow-panel">
