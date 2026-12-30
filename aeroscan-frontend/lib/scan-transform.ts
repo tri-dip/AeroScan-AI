@@ -30,7 +30,7 @@ export function buildFieldComparisons(res: ScanApiResponse): FieldComparison[] {
   ];
 }
 
-function checkStatus(passed: boolean | null): RiskFactor["status"] {
+export function checkStatus(passed: boolean | null | undefined): RiskFactor["status"] {
   if (passed == null) return "unavailable";
   return passed ? "pass" : "fail";
 }
@@ -39,13 +39,6 @@ export function buildRiskFactors(res: ScanApiResponse): RiskFactor[] {
   const mismatchCount = res.cross_check_mismatches?.length ?? 0;
   const checksum = res.mrz_checksum_valid;
   const agreement = res.field_cross_check_passed;
-  const tampering = res.tampering_score;
-  let analysisStatus: RiskFactor["status"] = "unavailable";
-  if (tampering != null) {
-    const flagged = res.flags.some((flag) => flag in FORENSICS_FLAG_TEXT);
-    const partial = res.flags.includes("PHOTO_SPLICE_CHECK_SKIPPED");
-    analysisStatus = flagged || partial ? "warn" : "pass";
-  }
   let comparison = "Field comparison incomplete";
   if (agreement === true) comparison = "All four checked fields agree";
   if (agreement === false) {
@@ -56,30 +49,42 @@ export function buildRiskFactors(res: ScanApiResponse): RiskFactor[] {
 
   return [
     {
-      label: "MRZ Checksum",
+      label: "MRZ checksums",
       detail: checksum == null ? "Checksum verification unavailable" : "Document number, DOB, expiry and composite",
       score: null,
       status: checkStatus(checksum),
     },
     {
-      label: "VIZ / MRZ Cross-Check",
+      label: "Printed and MRZ fields",
       detail: comparison,
       score: null,
       status: checkStatus(agreement),
     },
     {
-      label: "Face Match",
+      label: "Face comparison",
       detail: res.face_match_verified == null ? "Face comparison unavailable" : "Document and selfie similarity",
       score: res.face_match_score,
       status: checkStatus(res.face_match_verified),
     },
-    {
-      label: "Document Forensics · Tampering",
-      detail: tampering == null ? "Image analysis unavailable" : describeForensicsFlags(res.flags),
-      score: tampering,
-      status: analysisStatus,
-    },
+    buildForensicsFactor(res),
   ];
+}
+
+export function buildForensicsFactor(res: ScanApiResponse): RiskFactor {
+  const tampering = res.tampering_score;
+  let analysisStatus: RiskFactor["status"] = "unavailable";
+  if (tampering != null) {
+    const flagged = res.flags.some((flag) => flag in FORENSICS_FLAG_TEXT);
+    const partial = res.flags.includes("PHOTO_SPLICE_CHECK_SKIPPED");
+    analysisStatus = flagged || partial ? "warn" : "pass";
+  }
+  return {
+    label: "Image forensics",
+    detail: tampering == null ? "Image analysis unavailable" : describeForensicsFlags(res.flags),
+    score: tampering,
+    status: analysisStatus,
+    statusLabel: analysisStatus === "pass" ? "Measured" : undefined,
+  };
 }
 
 const FORENSICS_FLAG_TEXT: Record<string, string> = {
@@ -96,7 +101,7 @@ function describeForensicsFlags(flags: string[]): string {
   }
   return hits.length > 0
     ? `Error-level analysis detected: ${hits.join(", ")}.`
-    : "Error-level analysis found no compression or noise anomalies.";
+    : "No compression or noise flags reported.";
 }
 
 const FACE_REGION_FLAGS: Record<string, string> = {
@@ -115,19 +120,17 @@ export function buildTamperedRegions(
   if (hitFlags.length === 0) return [];
 
   const [x1, y1, x2, y2] = bbox;
-  const severity: TamperedRegion["severity"] = hitFlags.length > 1 ? "high" : "medium";
+  if (x1 < 0 || y1 < 0 || x2 <= x1 || y2 <= y1 || x2 > imageSize.width || y2 > imageSize.height) return [];
 
   return [
     {
       id: "face-region",
       label: "Portrait Region Anomaly",
       detail: `Detected: ${hitFlags.map((f) => FACE_REGION_FLAGS[f]).join("; ")}.`,
-      confidence: Math.round(res.tampering_score),
       left: (x1 / imageSize.width) * 100,
       top: (y1 / imageSize.height) * 100,
       width: ((x2 - x1) / imageSize.width) * 100,
       height: ((y2 - y1) / imageSize.height) * 100,
-      severity,
     },
   ];
 }

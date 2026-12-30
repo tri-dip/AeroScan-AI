@@ -103,3 +103,16 @@ test("HTTP errors and malformed results cannot look like completed scans", async
   fetch.mock.mockImplementation(async () => Response.json({}));
   await assert.rejects(scanDocument(image, image), /incomplete response/);
 });
+
+test("portrait findings use image coordinates and never infer confidence", () => {
+  const result = { ...complete, flags: ["PHOTO_ELA_MISMATCH"], face_match_bbox: [10, 20, 30, 40] };
+  const size = { width: 200, height: 100 };
+  const [region] = buildTamperedRegions(result, size);
+  assert.deepEqual([region.left, region.top, region.width, region.height], [5, 20, 10, 20]);
+  assert.equal("confidence" in region, false);
+  assert.deepEqual(buildTamperedRegions({ ...result, tampering_score: null }, size), []);
+  assert.deepEqual(buildTamperedRegions({ ...result, face_match_bbox: [20, 10, 0, 10] }, size), []);
+  const skipped = buildRiskFactors({ ...complete, flags: ["PHOTO_SPLICE_CHECK_SKIPPED"] })[3];
+  assert.equal(skipped.status, "warn");
+  assert.match(skipped.detail, /skipped/);
+});

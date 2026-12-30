@@ -1,22 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import DocumentUpload from "@/components/DocumentUpload";
 import SelfieCapture from "@/components/SelfieCapture";
 import ScanningState from "@/components/ScanningState";
-import AIViewer from "@/components/AIViewer";
-import ExtractedData from "@/components/ExtractedData";
-import RiskScorePanel from "@/components/RiskScorePanel";
-import DecisionBanner from "@/components/DecisionBanner";
+import Results from "@/components/results/Results";
 import { scanDocument, ScanApiError } from "@/lib/api";
-import {
-  buildFieldComparisons,
-  buildRiskFactors,
-  buildTamperedRegions,
-  mapDecision,
-} from "@/lib/scan-transform";
 import { ScanApiResponse, WorkflowState } from "@/lib/types";
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 
 export default function ScanPage() {
   const [state, setState] = useState<WorkflowState>("idle");
@@ -24,54 +15,10 @@ export default function ScanPage() {
   const [selfieFile, setSelfieFile] = useState<Blob | null>(null);
   const [result, setResult] = useState<ScanApiResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [decision, setDecision] = useState<"approve" | "inspect" | "reject" | null>(null);
-  const [submittedAt, setSubmittedAt] = useState<string | null>(null);
-  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
-
-  const imageUrl = useMemo(
-    () => (documentFile ? URL.createObjectURL(documentFile) : null),
-    [documentFile]
-  );
-  const selfieUrl = useMemo(
-    () => (selfieFile ? URL.createObjectURL(selfieFile) : null),
-    [selfieFile]
-  );
-
-  useEffect(() => {
-    return () => {
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-    };
-  }, [imageUrl]);
-
-  useEffect(() => {
-    return () => {
-      if (selfieUrl) URL.revokeObjectURL(selfieUrl);
-    };
-  }, [selfieUrl]);
-
-  useEffect(() => {
-    if (!documentFile) {
-      setImageSize(null);
-      return;
-    }
-    let cancelled = false;
-    createImageBitmap(documentFile)
-      .then((bitmap) => {
-        if (!cancelled) setImageSize({ width: bitmap.width, height: bitmap.height });
-        bitmap.close();
-      })
-      .catch(() => {
-        if (!cancelled) setImageSize(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [documentFile]);
 
   function handleFileSelected(file: File | null) {
     if (!file) return;
     setDocumentFile(file);
-    setDecision(null);
     setErrorMessage(null);
     setState("selfie");
   }
@@ -82,7 +29,6 @@ export default function ScanPage() {
     setErrorMessage(null);
     setSelfieFile(selfie);
     setState("scanning");
-    setSubmittedAt(new Date().toISOString());
 
     try {
       const response = await scanDocument(documentFile, selfie);
@@ -98,19 +44,11 @@ export default function ScanPage() {
 
   function reset() {
     setState("idle");
-    setSubmittedAt(null);
-    setImageSize(null);
     setDocumentFile(null);
     setSelfieFile(null);
     setResult(null);
-    setDecision(null);
     setErrorMessage(null);
   }
-
-  const fields = result ? buildFieldComparisons(result) : [];
-  const riskFactors = result ? buildRiskFactors(result) : [];
-  const recommendedDecision = result ? mapDecision(result.final_decision) : null;
-  const tamperedRegions = result && imageSize ? buildTamperedRegions(result, imageSize) : [];
 
   return (
     <>
@@ -148,68 +86,8 @@ export default function ScanPage() {
           </div>
         )}
 
-        {state === "results" && result && (
-          <div className="space-y-4">
-            {decision && <DecisionBanner decision={decision} />}
-
-            {result.errors.length > 0 && (
-              <div className="flex items-start gap-2.5 rounded-lg bg-amber-50 px-4 py-3 text-xs text-amber-700 ring-1 ring-inset ring-amber-600/20">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <div className="space-y-0.5">
-                  {result.errors.map((message) => (
-                    <p key={message}>{message}</p>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between">
-              <p className="text-xs text-slate-500">
-                Submitted at {submittedAt ? new Date(submittedAt).toLocaleTimeString() : "—"}
-              </p>
-              <button
-                onClick={reset}
-                className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                New Document
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <div className="lg:col-span-5">
-                <div className="h-[560px]">
-                  <AIViewer
-                    imageUrl={imageUrl ?? ""}
-                    tamperedRegions={tamperedRegions}
-                    forensicsAvailable={result.tampering_score != null}
-                    heatmapUrl={result.ela_heatmap_base64}
-                    selfieUrl={selfieUrl}
-                  />
-                </div>
-              </div>
-              <div className="lg:col-span-4">
-                <div className="h-[560px]">
-                  <ExtractedData
-                    fields={fields}
-                    extractionFailed={result.flags.includes("EXTRACTION_FAILED")}
-                  />
-                </div>
-              </div>
-              <div className="lg:col-span-3">
-                <div className="h-[560px]">
-                  <RiskScorePanel
-                    score={result.risk_score}
-                    level={result.risk_level}
-                    brief={result.risk_brief}
-                    factors={riskFactors}
-                    recommendation={recommendedDecision}
-                    onDecision={(d) => setDecision(d)}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
+        {state === "results" && result && documentFile && selfieFile && (
+          <Results result={result} document={documentFile} selfie={selfieFile} />
         )}
       </div>
     </>
