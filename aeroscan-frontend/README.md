@@ -1,55 +1,42 @@
-# Sentry Gate — AI Document Screening Dashboard
+# AeroScan AI
 
-Frontend-only demo dashboard for a hackathon "AI-Based Fake Identity & Document
-Screening System." Built with Next.js 14 (App Router), TypeScript, and
-Tailwind CSS. All data is mocked in `lib/mock-data.ts` — there is no backend.
+Next.js 14 passport analysis workspace for human review. Overview (`/`) shows the supported format, input requirements and available checks. New Scan (`/scan`) accepts one TD3 passport photo page and one selfie. Both inputs require a nonempty JPEG or PNG up to 10 MiB each.
 
-## Requirements
-- Node.js 18.18+ (Node 20 LTS recommended)
-- npm 9+
+## Local development
 
-## Setup
+Use Node 24 for the built-in TypeScript test runner. From this directory run
 
-```bash
-# 1. Unzip the project, then move into it
-cd border-screening
-
-# 2. Install dependencies
-npm install
-
-# 3. Run the dev server
+```sh
+npm ci
 npm run dev
 ```
 
-Open http://localhost:3000 in your browser.
+Open http://localhost:3000. The browser calls http://localhost:8000 by default. For an authorized development API set `NEXT_PUBLIC_API_BASE_URL` in an ignored `.env.local` before starting or building. This URL is public. Keep secrets on the backend. See the root handoff for backend startup and allowed origins.
 
-## Scripts
-- `npm run dev` — start the dev server with hot reload
-- `npm run build` — production build (also type-checks)
-- `npm start` — serve the production build (run `build` first)
-- `npm run lint` — run ESLint
+## Scan and review
 
-## Where things live
-- `app/page.tsx` — Dashboard overview (stat cards + recent scans table)
-- `app/scan/page.tsx` — Screening Terminal (idle → scanning → results workflow)
-- `app/database/page.tsx`, `app/settings/page.tsx` — supporting nav pages
-- `components/` — Sidebar, Topbar, DocumentUpload, AIViewer, ExtractedData,
-  RiskScorePanel, ScanningState, DecisionBanner, StatCard, ScansTable
-- `lib/mock-data.ts` — all mock records, the demo "flagged" document case,
-  and its bounding-box coordinates
-- `lib/types.ts` — shared TypeScript types
-- `lib/utils.ts` — small formatting/style helpers
+1. Select Passport. Drop or select a photo page and check the preview.
+2. Continue to the selfie step. Use a camera on localhost or HTTPS, or upload a selfie. Camera permission can be declined.
+3. Review both images. Run analysis submits multipart `file` and `selfie` to `POST /api/scan/`. The API defaults to passport. The browser sets the multipart boundary.
+4. The waiting indicator has no live progress data. Retry resubmits both images. Replace images or start over to discard them. Resetting aborts the browser request but server processing may continue.
+5. Inspect the overview, document validation, biometrics and document forensics sections. Technical details show backend diagnostics. A successful HTTP response can contain missing evidence. Scores are uncalibrated. Recommendations have no automatic effect.
 
-## Demo flow
-1. Go to **New Scan** in the sidebar.
-2. Click "Use sample document instead" (or drop any image) to trigger the
-   simulated ~2s AI processing delay.
-3. Review the three result panels: the Forensic Viewer (hover the glowing
-   red/amber boxes for tooltips), the VIZ vs MRZ cross-check (mismatched
-   fields glow red), and the Risk Assessment panel.
-4. Click **Approve Entry**, **Secondary Inspection**, or **Reject** to see
-   the decision banner.
+Use only synthetic or authorized images. The backend sends the document to Gemini for extraction. Files and results stay in transient React state on the client. Object URLs are revoked and camera tracks stopped on cleanup. There is no case history or browser persistence. This makes no guarantee about provider retention.
 
-To try a different scenario, edit `mockDocumentCase` in `lib/mock-data.ts` —
-adjust `riskScore`, `fields`, or `tamperedRegions` (percentages are relative
-to the image container, so `left`/`top`/`width`/`height` all range 0–100).
+The header checks `GET /health` on mount or manual refresh. A successful response with status `ok` confirms only that the API process responded at that time. CORS or connectivity problems can prevent this check.
+
+## Code and checks
+
+- `components/Shell.tsx` owns navigation and connectivity. Add links only for implemented routes.
+- `app/scan/page.tsx` owns the workflow and request lifecycle. `components/DocumentUpload.tsx` and `SelfieCapture.tsx` handle input. `lib/images.ts` shares file checks and preview cleanup.
+- `lib/api.ts` handles transport. `lib/types.ts` mirrors the API. `lib/scan-transform.ts` projects server findings into the UI without recomputing checks or scores.
+- `components/results/` contains section navigation, independent evidence views, status labels and the image viewer.
+
+```sh
+npm test
+npm run build
+npx tsc --noEmit --incremental false
+npm run lint
+```
+
+Tests use the synthetic fixture from the adjacent backend checkout and stub fetch. See [the Stage 2.5 report](../AeroScan-Stage-2.5-Report.md) for browser coverage and screenshots.

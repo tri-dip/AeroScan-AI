@@ -2,11 +2,11 @@
 
 ## 1. Purpose and scope
 
-This is the repository-level handoff for coding agents (including Codex). It reflects the passport-only Stage 2 checkout verified on 2026-12-30. The source in the working checkout is authoritative if it changes. This file is context, not authorization to implement every item in the roadmap.
+This is the repository-level handoff for coding agents (including Codex). It reflects the passport-only Stage 2.5 checkout verified on 2026-12-30. The source in the working checkout is authoritative if it changes. This file is context, not authorization to implement every item in the roadmap.
 
-AeroScan AI (currently branded “Sentry Gate” in parts of the frontend) is a prototype AI-assisted identity-document screening and forensic review application. It combines document text extraction, machine-readable-zone (MRZ) integrity checks, document/selfie face comparison, image anomaly analysis and a rule-based risk recommendation for a human reviewer. It is not a validated border-control product or an authoritative identity or fraud determination system.
+AeroScan AI is a prototype AI-assisted identity-document screening and forensic review application. It combines document text extraction, machine-readable-zone (MRZ) integrity checks, document/selfie face comparison, image anomaly analysis and a rule-based risk recommendation for a human reviewer. It is not a validated border-control product or an authoritative identity or fraud determination system.
 
-**Current scope** is complete through Stage 2. Stop here until the owner authorizes another task. Do not implement additional features, change dependencies, refactor or deploy until a separate task is given. The owner has expressed future interest in biometric features, facial geometric/golden-ratio measurements, eye color, embedding persistence and retrieval-augmented generation (RAG). The details and priorities are not yet agreed.
+**Current scope** is complete through the Stage 2.5 frontend redesign. Stop here until the owner authorizes another task. Do not implement additional features, change dependencies, refactor or deploy until a separate task is given. The owner has expressed future interest in biometric features, facial geometric/golden-ratio measurements, eye color, embedding persistence and retrieval-augmented generation (RAG). The details and priorities are not yet agreed.
 
 ## 2. Repository map
 
@@ -48,47 +48,28 @@ AeroScan-AI/
 │   ├── .dockerignore
 │   └── README.md                     # workflow and offline tests
 └── aeroscan-frontend/
-    ├── app/
-    │   ├── layout.tsx                # shared sidebar and app shell
-    │   ├── globals.css
-    │   ├── page.tsx                  # dashboard (mock data)
-    │   ├── scan/page.tsx             # live API screening workflow
-    │   ├── database/page.tsx         # mock records and search input
-    │   └── settings/page.tsx         # static settings
+    ├── app/                          # layout, globals, overview and scan/page.tsx
     ├── components/
+    │   ├── Shell.tsx                 # navigation and API health
+    │   ├── PassportArt.tsx
     │   ├── DocumentUpload.tsx
     │   ├── SelfieCapture.tsx
-    │   ├── ScanningState.tsx
-    │   ├── AIViewer.tsx
-    │   ├── ExtractedData.tsx
-    │   ├── RiskScorePanel.tsx
-    │   ├── DecisionBanner.tsx
-    │   ├── ScansTable.tsx
-    │   ├── Sidebar.tsx
-    │   ├── Topbar.tsx
-    │   └── StatCard.tsx
-    ├── lib/
-    │   ├── api.ts                    # backend fetch client
-    │   ├── types.ts                  # TS contracts/view models
-    │   ├── scan-transform.ts         # response -> UI data
-    │   ├── mock-data.ts              # fixtures, not stored cases
-    │   └── utils.ts                  # display helpers, risk tiers
-    ├── tests/
+    │   └── results/                  # analysis sections, image viewer and status
+    ├── lib/                          # api, images, scan-transform and types
+    ├── tests/scan.test.mjs
     ├── package.json / package-lock.json
-    ├── next.config.mjs
-    ├── tailwind.config.ts / postcss.config.js
-    ├── tsconfig.json
-    ├── .env.example
-    └── README.md                     # stale frontend-only demo instructions
+    ├── next.config.mjs / tailwind.config.ts / postcss.config.js
+    ├── tsconfig.json / .eslintrc.json / .env.example
+    └── README.md
 ```
 
-See `AeroScan-Stage-2-Report.md` for the file inventory.
+See `AeroScan-Stage-2-Report.md` for backend verification and `AeroScan-Stage-2.5-Report.md` for frontend changes and synthetic screenshots.
 
 No application database, ORM, schema migrations, vector store, retrieval layer or authentication module was found in the source snapshot. Generated directories and dependency trees are not application source. The uploaded ZIP also contains `.git`, `.venv`, `node_modules`, build/cache files, and a backend `.env`; do not distribute these unnecessarily. Secret values were not inspected or copied into this file.
 
 ## 3. Architecture and boundaries
 
-- Frontend: Next.js 14.2.35 App Router, React 18, TypeScript, Tailwind CSS, Lucide, Recharts and clsx. No separate frontend backend-for-frontend or Next API route exists in this snapshot.
+- Frontend: Next.js 14.2.35 App Router, React 18, TypeScript, Tailwind CSS, Lucide and clsx. No separate frontend backend-for-frontend or Next API route exists in this snapshot.
 - Backend: FastAPI, Pydantic, Python 3.14, LangGraph and LangChain Core. A modular monolith, not independent microservices.
 - ML/CV: Google GenAI SDK for multimodal OCR; ONNX Runtime on CPU for face models; Pillow, NumPy and headless OpenCV for image processing.
 - Orchestration: a fixed LangGraph state machine. The five nodes follow a fixed workflow. Only extraction uses an LLM. The other nodes use local services or rules.
@@ -112,9 +93,9 @@ F -->|"multipart POST /api/scan/"| API["FastAPI and document registry"]
 
 ## 4. End-to-end workflow
 
-1. `/scan` starts in `idle`. `DocumentUpload` selects or drops a document file.
-2. `handleFileSelected` moves the client to `selfie`; `SelfieCapture` uses `getUserMedia`, canvas JPEG capture, or an uploaded image. No presentation-attack detection or liveness proof exists; an uploaded selfie is explicitly allowed.
-3. `handleSelfieCaptured` sets `scanning` and calls `scanDocument(documentFile, selfie)` in `lib/api.ts`.
+1. Overview links to New Scan. The user selects Passport, chooses or drops a JPEG or PNG and previews the photo page.
+2. SelfieCapture requests the camera and supports a JPEG capture or file upload. This provides no liveness proof.
+3. The user reviews both images before explicitly running analysis. The UI shows an indeterminate wait for the API.
 4. The client sends multipart keys `file` and `selfie` to `POST /api/scan/`. Both are required by the API. Optional `document_type` and `station_id` exist server-side but the current frontend does not submit them.
 5. The router validates the uploads and resolves the type before invoking the graph. Omission defaults internally to passport. Original supported metadata is echoed.
 6. Extraction calls the registered handler's async extract and normalize methods. Printed observations remain independent from MRZ data.
@@ -123,8 +104,8 @@ F -->|"multipart POST /api/scan/"| API["FastAPI and document registry"]
 9. The compiled workflow uses `add_edge(["validation", "forensics"], "supervisor")`. The supervisor runs once after both inputs, including expected failure states.
 10. The adapter allowlists the Stage 1 fields and preserves the legacy trace. The frontend displays the resulting evidence and any processing errors.
 
-11. The reviewer can click approve/secondary inspection/reject. Today this only changes local React state and shows a banner. No case is stored, notification sent, access control enforced, or external decision executed.
-12. Reset clears the active client case. Browser object URLs are revoked on change/unmount.
+11. Four views show the review summary, field and checksum checks, face comparison and image analysis. No reviewer action is stored or executed.
+12. Starting over or leaving the page clears the client session and aborts pending fetches. Server processing may continue. Object URLs are revoked on replacement or unmount.
 
 The graph is compiled once in `app/graph/workflow.py`. Preserve explicit convergence and regression-test it whenever changing topology.
 
@@ -204,17 +185,9 @@ The supervisor delegates to `app/graph/assessment.py`. Incomplete required check
 
 ## 6. Frontend architecture and contract
 
-`app/scan/page.tsx` is a client component and the current controller. Workflow union: `idle | selfie | scanning | results | error`. It keeps uploaded files, result, error, submission time, image dimensions and operator selection in React state. No global store, persistence, cancellation of in-flight scan requests, or streamed progress protocol is implemented.
+The shared shell exposes Overview and New Scan only. It checks GET /health on mount and user refresh. This is a snapshot of API connectivity. The client controller in app/scan/page.tsx uses a discriminated union for type, upload, selfie, preview, processing, error and results. It uses local React state with no persistent storage or global store. Retry resubmits both inputs. The browser receives no live graph events.
 
-`lib/api.ts` uses `NEXT_PUBLIC_API_BASE_URL` or `http://localhost:8000`. It removes one trailing slash, sends `FormData` directly, wraps connection/HTTP failures as `ScanApiError` and parses JSON. Do not manually set multipart Content-Type (browser adds boundary). `document_type` and `station_id` are not sent at present.
-
-`lib/types.ts` defines `ScanApiResponse`, `WorkflowState`, `FieldComparison`, `RiskFactor`, `TamperedRegion`, `ScanRecord`, and legacy mock `DocumentCase`. `lib/scan-transform.ts` derives display models:
-- `buildFieldComparisons`: surname, given names, document number, nationality, DOB, sex, expiry, personal number. Only the four server comparisons receive matched, mismatched or unavailable outcomes. Other rows are unexamined.
-- `buildRiskFactors`: MRZ, cross-check, face comparison and forensics.
-- `buildTamperedRegions`: uses document face bbox and selected flags to generate percentage-based overlay; not a general-purpose tamper segmentation model.
-- `mapDecision`: maps backend `APPROVE`/`MANUAL_REVIEW`/`REJECT` to `approve`/`inspect`/`reject`.
-
-`AIViewer` shows original document object URL, optional heatmap overlay, selfie thumbnail and flagged face-region annotation. `ExtractedData` shows text comparisons. `RiskScorePanel` renders a radial chart, factor statuses, recommendation and local action buttons. `DecisionBanner` reflects that local action only. `ScanningState` is an animation with static steps, not live graph events.
+lib/api.ts reads NEXT_PUBLIC_API_BASE_URL or defaults to http://localhost:8000. Keep the browser-generated multipart boundary and the existing file and selfie names. lib/images.ts handles image limits and URL cleanup. lib/types.ts mirrors the public response. lib/scan-transform.ts consumes server tri-state outcomes and image findings. Components in components/results render the supplied risk tier and recommendation without deriving thresholds. The original image and heatmap share the same coordinate container. Only explicit portrait anomaly flags can produce an outline.
 
 **API change checklist:** if adding a public field, review all of `graph/state.py`, producing node/service, `schemas/api_models.py`, `lib/types.ts`, `lib/scan-transform.ts`, relevant UI components, and contract tests. Preserve optional/null semantics. Internal-only fields must remain out of public response. Avoid sending image bytes or embeddings to the browser.
 
@@ -229,7 +202,7 @@ The supervisor delegates to `app/graph/assessment.py`. Incomplete required check
 | One-to-one document/selfie biometric comparison | Implemented, not independently calibrated |
 | ELA/forensic heuristics and heatmap | Implemented, experimental |
 | Risk recommendation | Implemented, uncalibrated deterministic prototype |
-| Dashboard and database pages | Mock/static |
+| Overview and New Scan | Implemented. No mock database or settings routes |
 | Search over stored cases | Not implemented |
 | Officer actions, notifications, audit persistence | Not implemented |
 | Watchlist check | Not implemented |
@@ -271,7 +244,7 @@ For local dev create `.env.local`:
 ```dotenv
 NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 ```
-The checked-in frontend `.env.example` points to an AWS API Gateway-style HTTPS URL, not localhost. Its existence is not proof the remote service is active. Do not contact or deploy to it automatically. Browser camera access normally requires localhost or HTTPS.
+The frontend .env.example uses localhost. Never automatically contact or deploy to remote examples. Camera access normally requires localhost or HTTPS.
 
 Local health check:
 ```bash
@@ -287,14 +260,14 @@ These are static-review findings or hypotheses, not reproduced production incide
 
 | Area | Observation / concern |
 |---|---|
-| Score interpretation | ArcFace mapped score, ELA score and supervisor risk are not calibrated probabilities. UI confidence labels and settings are misleading. |
-| Bounding boxes | `object-contain` can letterbox the image; overlay percentages are based on image coordinates and may not account for rendered image offset/scale. Detector selects face bbox, not necessarily entire printed portrait. |
+| Score interpretation | ArcFace display score, ELA and aggregate risk remain uncalibrated. |
+| Bounding boxes | The face box may cover only part of the printed portrait. Check orientation and alignment on authorized images. |
 | Image robustness | Declared MIME is trusted before reading all bytes; no central pixel/dimension limits or robust preflight decode. Small or unusable images can leave checks unavailable. |
-| Resource limits | No explicit worker/concurrency limits, client timeout, cancellation or end-to-end deadline. First model load/download can be expensive. |
+| Resource limits | No end-to-end scan deadline or guaranteed server cancellation. Model startup can be expensive. |
 | OCR | One LLM response may misread or normalize text despite instructions. Date semantics, unsupported documents, prompt injection embedded in images and extraction uncertainty need handling. |
 | MRZ | TD3 only; no separate personal-number check, calendar/expiry validation or authoritative document verification. |
 | Data/privacy | Document image goes to a third-party API; identity fields, file names and heatmaps may contain sensitive data; no auth, access control or retention policy. |
-| UI honesty | Terminal, officer and settings remain static. The frontend README describes an older demo. |
+| Connectivity | The health check only covers process reachability at last refresh. |
 | Persistence | No IDs tied to stored cases, migrations, decision history, audit or real database search. |
 | Dependencies | `requirements.txt` is unpinned and explicitly lists python-dotenv; pyproject does not directly declare it although `main.py` imports it. Verify lockfile/direct dependency and 3.14 support before any change. |
 | Supply chain | First-use model fetching has no explicit cryptographic artifact verification in service code; confirm license/provenance. |
@@ -331,7 +304,7 @@ Run `uv run --frozen python -m unittest discover -s tests -v` in the backend and
 - Backend syntax: `uv run python -m compileall -q app`.
 - Backend smoke: import `app.main` in correctly provisioned local environment and check `/health`; this does not establish model readiness.
 - Backend coverage: synthetic MRZ decode/invalid inputs/missing fields, structured OCR mock and timeout, graph state/reducer/join behavior, image validation/failure handling, public response exclusion of private fields. Use deterministic fixtures; mock external calls.
-- Frontend: `npm run build`, `npx tsc --noEmit`; `npm run lint` exists but may need ESLint setup (do not auto-install/configure without task scope). Browser-check upload, camera permission/fallback, error UI and reset.
+- Frontend checks use Node 24. Run npm test, npm run build, npx tsc --noEmit --incremental false and npm run lint. Browser-check camera, upload, partial results, errors and reset.
 - Cross-layer: mock API fixtures should cover successful, partial and unavailable checks; ensure client types match Pydantic response and no UI claims unsupported backend actions.
 - Use `git diff --check` and review the actual diff. State commands not run and why.
 
