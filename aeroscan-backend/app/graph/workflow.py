@@ -3,6 +3,7 @@ from __future__ import annotations
 from langgraph.graph import END, START, StateGraph
 
 from app.graph.nodes import (
+    biometrics_node,
     extraction_node,
     forensics_node,
     supervisor_node,
@@ -12,21 +13,11 @@ from app.graph.state import ScanState
 
 
 def build_scan_graph():
-    r"""
-    Topology:
-
-        START -> extraction -> validation  \
-                             \-> forensics  --> supervisor -> END
-
-    `validation` and `forensics` both fire in the same superstep once
-    `extraction` completes (fan-out). `supervisor` only fires once BOTH
-    have completed (fan-in) - LangGraph handles this join automatically
-    because it has two incoming edges.
-    """
     graph = StateGraph(ScanState)
 
     graph.add_node("extraction", extraction_node)
     graph.add_node("validation", validation_node)
+    graph.add_node("biometrics", biometrics_node)
     graph.add_node("forensics", forensics_node)
     graph.add_node("supervisor", supervisor_node)
 
@@ -34,12 +25,11 @@ def build_scan_graph():
 
     # Fan-out: both branches scheduled off the single extraction result
     graph.add_edge("extraction", "validation")
-    graph.add_edge("extraction", "forensics")
+    graph.add_edge("extraction", "biometrics")
+    graph.add_edge("biometrics", "forensics")
 
-    # Fan-in: supervisor waits for both parallel branches
-    graph.add_edge("validation", "supervisor")
-    graph.add_edge("forensics", "supervisor")
-
+    # Unequal branch depths require a single barrier.
+    graph.add_edge(["validation", "forensics"], "supervisor")
     graph.add_edge("supervisor", END)
 
     return graph.compile()

@@ -22,6 +22,7 @@ from app.services.ela_services import ELAAnalysisError, analyze_tampering
 from app.services.face_service import FaceMatchResult, FaceServiceError, compare_faces
 
 FIXTURE = json.loads(Path(__file__).with_name("complete_scan.json").read_text())
+BIOMETRICS = "app.graph.nodes.biometrics_node."
 FORENSICS = "app.graph.nodes.forensics_node."
 FILES = {
     "file": ("synthetic.png", b"document stub", "image/png"),
@@ -56,9 +57,9 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
         client = self.enterContext(patch("app.services.ocr_service._get_client"))
         self.ocr = AsyncMock(return_value=SimpleNamespace(parsed=self.data))
         client.return_value.aio.models.generate_content = self.ocr
-        self.face = self.enterContext(patch(FORENSICS + "compare_faces"))
+        self.face = self.enterContext(patch(BIOMETRICS + "compare_faces"))
         self.face.return_value = FaceMatchResult(90, True, 0.8, [10, 20, 30, 40])
-        self.bbox = self.enterContext(patch(FORENSICS + "detect_primary_face_bbox"))
+        self.bbox = self.enterContext(patch(BIOMETRICS + "detect_primary_face_bbox"))
         self.bbox.return_value = [1, 2, 3, 4]
         self.ela = self.enterContext(patch(FORENSICS + "analyze_tampering"))
         self.ela.return_value = {"tampering_score": 10, "heatmap_base64": "mock", "tampering_flags": []}
@@ -172,7 +173,7 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
                 self.data.update(passport())
                 line = self.data[key]
                 self.data[key] = None if replacement is None else line[:index] + replacement + line[index+1:]
-                with patch("app.graph.nodes.validation_node.validate_mrz_checksums") as checksum:
+                with patch("app.documents.passport.handler.validate_mrz_checksums") as checksum:
                     result = await self.scan()
                     checksum.assert_not_called()
                 self.assert_incomplete(result)
@@ -257,8 +258,8 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("timed out", " ".join(result["errors"]))
 
     async def test_both_branch_orders_and_state_isolation(self):
-        validate, examine = workflow.validation_node, workflow.forensics_node
-        for first in ("validation", "forensics"):
+        validate, examine = workflow.validation_node, workflow.biometrics_node
+        for first in ("validation", "biometrics"):
             finished = asyncio.Event()
             order = []
 
@@ -270,15 +271,15 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
                 finished.set()
                 return update
 
-            async def forensics(state):
-                if first != "forensics":
+            async def biometrics(state):
+                if first != "biometrics":
                     await asyncio.wait_for(finished.wait(), 5)
                 update = await examine(state)
-                order.append("forensics")
+                order.append("biometrics")
                 finished.set()
                 return update
 
-            with patch.object(workflow, "validation_node", validation), patch.object(workflow, "forensics_node", forensics):
+            with patch.object(workflow, "validation_node", validation), patch.object(workflow, "biometrics_node", biometrics):
                 graph = workflow.build_scan_graph()
             with patch("app.api.scan_router.scan_graph", graph):
                 self.data["viz_expiry"] = "991231"

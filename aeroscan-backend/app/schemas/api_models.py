@@ -9,9 +9,7 @@ class ScanResponse(BaseModel):
     """
     Public API contract returned to the Next.js frontend.
 
-    Deliberately does NOT include `image_bytes` - the router strips that key
-    out of the graph's final state before this model is constructed, so raw
-    document bytes never leave the server in the JSON response.
+    The response adapter allowlists public fields and omits raw uploads.
     """
 
     model_config = {"extra": "ignore"}  # tolerate extra internal state keys defensively
