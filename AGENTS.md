@@ -289,7 +289,7 @@ Important boundaries for this high-stakes prototype: no covert collection, popul
 
 ## 11. Instructions for future Codex work
 
-- Unless the owner gives different instructions, commit completed, verified work on `stage-2` without waiting for another confirmation. Group related files into focused conventional commits. Preserve unrelated changes and keep generated files and secrets out of Git. Never force push or merge into main.
+- After each task, automatically commit verified changes on the designated development branch (currently `stage-2`) and push to the matching branch on `origin` without waiting for confirmation. Group related files into focused conventional commits. Preserve unrelated changes and keep generated files and secrets out of Git. Never push directly to `main`, force push, or merge branches without the owner's explicit approval.
 
 - Read this file as orientation; inspect the current files relevant to the user's specific task. If this snapshot disagrees with current code, call out the discrepancy and follow the verified source.
 - Keep implementation scoped to the requested feature. Avoid speculative rewrites, unrequested schema migrations, new integrations or dependency changes.
