@@ -18,8 +18,13 @@ export default function SelfieCapture({ onCaptured, onBack }: SelfieCaptureProps
   useEffect(() => {
     let cancelled = false;
 
+    const unavailable = "Camera unavailable. Upload a selfie photo instead.";
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError(unavailable);
+      return;
+    }
     navigator.mediaDevices
-      ?.getUserMedia({ video: { facingMode: "user" }, audio: false })
+      .getUserMedia({ video: { facingMode: "user" }, audio: false })
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
@@ -27,9 +32,10 @@ export default function SelfieCapture({ onCaptured, onBack }: SelfieCaptureProps
         }
         streamRef.current = stream;
         if (videoRef.current) videoRef.current.srcObject = stream;
-        setReady(true);
       })
-      .catch(() => setError("Camera unavailable. Upload a selfie photo instead."));
+      .catch(() => {
+        if (!cancelled) setError(unavailable);
+      });
 
     return () => {
       cancelled = true;
@@ -48,7 +54,9 @@ export default function SelfieCapture({ onCaptured, onBack }: SelfieCaptureProps
     if (!ctx) return;
 
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob((blob) => blob && onCaptured(blob), "image/jpeg", 0.92);
+    canvas.toBlob((blob) => {
+      if (blob && videoRef.current === video) onCaptured(blob);
+    }, "image/jpeg", 0.92);
   }
 
   return (
@@ -61,16 +69,16 @@ export default function SelfieCapture({ onCaptured, onBack }: SelfieCaptureProps
       </div>
 
       <div className="relative aspect-square w-full max-w-xs overflow-hidden rounded-xl border border-slate-300 bg-slate-900">
-        {ready ? (
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className="h-full w-full scale-x-[-1] object-cover"
-          />
-        ) : (
-          <div className="flex h-full items-center justify-center px-6 text-center text-xs text-slate-400">
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          onCanPlay={() => setReady(true)}
+          className="h-full w-full scale-x-[-1] object-cover"
+        />
+        {!ready && (
+          <div className="absolute inset-0 flex h-full items-center justify-center px-6 text-center text-xs text-slate-400">
             {error ?? "Requesting camera access…"}
           </div>
         )}

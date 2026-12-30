@@ -61,7 +61,9 @@ export default function ScanPage() {
         if (!cancelled) setImageSize({ width: bitmap.width, height: bitmap.height });
         bitmap.close();
       })
-      .catch(() => setImageSize(null));
+      .catch(() => {
+        if (!cancelled) setImageSize(null);
+      });
     return () => {
       cancelled = true;
     };
@@ -77,6 +79,8 @@ export default function ScanPage() {
 
   async function handleSelfieCaptured(selfie: Blob) {
     if (!documentFile) return;
+    setResult(null);
+    setErrorMessage(null);
     setSelfieFile(selfie);
     setState("scanning");
     setSubmittedAt(new Date().toISOString());
@@ -95,6 +99,8 @@ export default function ScanPage() {
 
   function reset() {
     setState("idle");
+    setSubmittedAt(null);
+    setImageSize(null);
     setDocumentFile(null);
     setSelfieFile(null);
     setResult(null);
@@ -104,7 +110,6 @@ export default function ScanPage() {
 
   const fields = result ? buildFieldComparisons(result) : [];
   const riskFactors = result ? buildRiskFactors(result) : [];
-  const riskScore = result?.risk_score != null ? Math.round(result.risk_score) : 0;
   const recommendedDecision = result ? mapDecision(result.final_decision) : null;
   const tamperedRegions = result && imageSize ? buildTamperedRegions(result, imageSize) : [];
 
@@ -192,6 +197,7 @@ export default function ScanPage() {
                   <AIViewer
                     imageUrl={imageUrl ?? ""}
                     tamperedRegions={tamperedRegions}
+                    forensicsAvailable={result.tampering_score != null}
                     heatmapUrl={result.ela_heatmap_base64}
                     selfieUrl={selfieUrl}
                   />
@@ -199,13 +205,18 @@ export default function ScanPage() {
               </div>
               <div className="lg:col-span-4">
                 <div className="h-[560px]">
-                  <ExtractedData fields={fields} />
+                  <ExtractedData
+                    fields={fields}
+                    extractionFailed={result.flags.includes("EXTRACTION_FAILED")}
+                  />
                 </div>
               </div>
               <div className="lg:col-span-3">
                 <div className="h-[560px]">
                   <RiskScorePanel
-                    score={riskScore}
+                    score={result.risk_score}
+                    level={result.risk_level}
+                    brief={result.risk_brief}
                     factors={riskFactors}
                     recommendation={recommendedDecision}
                     onDecision={(d) => setDecision(d)}

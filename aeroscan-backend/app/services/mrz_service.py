@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, TypedDict
+from typing import Any, Dict, Optional, TypedDict
 
 _WEIGHTS = (7, 3, 1)
 
@@ -13,6 +13,40 @@ _EXPIRY_SLICE = slice(21, 27)
 _EXPIRY_CHECK_POS = 27
 _COMPOSITE_CHECK_POS = 43
 _TD3_LINE_LENGTH = 44
+_TD3_FIRST = (
+    ("document type", slice(0, 2), r"P[A-Z<]"),
+    ("issuing country", slice(2, 5), r"[A-Z<]{3}"),
+    ("name", slice(5, 44), r"[A-Z<]{39}"),
+)
+_TD3_SECOND = (
+    ("document number", _DOC_NUMBER_SLICE, r"[A-Z0-9<]{9}"),
+    ("document number check digit", _DOC_NUMBER_CHECK_POS, r"[0-9]"),
+    ("nationality", slice(10, 13), r"[A-Z<]{3}"),
+    ("birth date", _DOB_SLICE, r"[0-9<]{6}"),
+    ("birth date check digit", _DOB_CHECK_POS, r"[0-9]"),
+    ("sex", 20, r"[MFX<]"),
+    ("expiry date", _EXPIRY_SLICE, r"[0-9]{6}"),
+    ("expiry check digit", _EXPIRY_CHECK_POS, r"[0-9]"),
+    ("optional data", slice(28, 42), r"[A-Z0-9<]{14}"),
+    ("optional check digit", 42, r"[0-9<]"),
+    ("composite check digit", _COMPOSITE_CHECK_POS, r"[0-9]"),
+)
+
+
+def _normalize_mrz_line(line: str) -> str:
+    # Ignore OCR spacing and ASCII case only. Never infer a missing symbol or digit.
+    compact = "".join(line.split())
+    return compact.upper() if compact.isascii() else compact
+
+
+def _td3_line_error(line: str, number: int) -> str | None:
+    if len(line) != _TD3_LINE_LENGTH:
+        return f"OCR read {len(line)} characters on MRZ line {number}. Expected {_TD3_LINE_LENGTH}."
+    fields = _TD3_FIRST if number == 1 else _TD3_SECOND
+    for label, position, pattern in fields:
+        if not re.fullmatch(pattern, line[position]):
+            return f"MRZ line {number} has an unexpected character in the {label} field."
+    return None
 
 
 class MRZChecksumResults(TypedDict):
@@ -23,8 +57,8 @@ class MRZChecksumResults(TypedDict):
 
 
 class MRZValidationResult(TypedDict):
-    mrz_valid: bool
-    checks: MRZChecksumResults
+    mrz_valid: Optional[bool]
+    checks: Optional[MRZChecksumResults]
     error: Optional[str]
 
 
@@ -46,43 +80,21 @@ def _compute_check_digit(data: str) -> int:
 
 
 def _digit_matches(data: str, check_char: str) -> bool:
-    computed = _compute_check_digit(data)
-    if check_char == "<":
-        return computed == 0
-    if not check_char.isdigit():
-        return False
-    return computed == int(check_char)
+    return _compute_check_digit(data) == int(check_char)
 
 
 def validate_mrz_checksums(line2: str) -> MRZValidationResult:
-    all_false: MRZChecksumResults = {
-        "document_number": False,
-        "date_of_birth": False,
-        "expiry_date": False,
-        "composite": False,
-    }
+    line = _normalize_mrz_line(line2) if isinstance(line2, str) else ""
+    error = _td3_line_error(line, 2)
+    if error:
+        return {"mrz_valid": None, "checks": None, "error": error}
 
-    if not isinstance(line2, str):
-        return {"mrz_valid": False, "checks": all_false, "error": "line2 must be a string."}
+    doc_number_ok = _digit_matches(line[_DOC_NUMBER_SLICE], line[_DOC_NUMBER_CHECK_POS])
+    dob_ok = _digit_matches(line[_DOB_SLICE], line[_DOB_CHECK_POS])
+    expiry_ok = _digit_matches(line[_EXPIRY_SLICE], line[_EXPIRY_CHECK_POS])
 
-    line = line2.strip().upper()
-
-    if len(line) != _TD3_LINE_LENGTH:
-        return {
-            "mrz_valid": False,
-            "checks": all_false,
-            "error": f"line2 must be exactly {_TD3_LINE_LENGTH} characters (TD3 format), got {len(line)}.",
-        }
-
-    try:
-        doc_number_ok = _digit_matches(line[_DOC_NUMBER_SLICE], line[_DOC_NUMBER_CHECK_POS])
-        dob_ok = _digit_matches(line[_DOB_SLICE], line[_DOB_CHECK_POS])
-        expiry_ok = _digit_matches(line[_EXPIRY_SLICE], line[_EXPIRY_CHECK_POS])
-
-        composite_input = line[0:10] + line[13:20] + line[21:43]
-        composite_ok = _digit_matches(composite_input, line[_COMPOSITE_CHECK_POS])
-    except ValueError as exc:
-        return {"mrz_valid": False, "checks": all_false, "error": str(exc)}
+    composite_input = line[0:10] + line[13:20] + line[21:43]
+    composite_ok = _digit_matches(composite_input, line[_COMPOSITE_CHECK_POS])
 
     checks: MRZChecksumResults = {
         "document_number": doc_number_ok,
@@ -112,11 +124,6 @@ def _strip_filler(value: str) -> str:
     return value.replace("<", "").strip()
 
 
-def _normalize_sex(raw: str) -> str:
-    raw = raw.strip().upper()
-    return raw if raw in ("M", "F", "X") else "X"
-
-
 def _empty_decoded(error: Optional[str] = None) -> MRZDecodedFields:
     return {
         "document_type": None,
@@ -137,14 +144,13 @@ def decode_mrz(line1: str, line2: str) -> MRZDecodedFields:
     if not isinstance(line1, str) or not isinstance(line2, str):
         return _empty_decoded("Both mrz_line1 and mrz_line2 must be strings.")
 
-    line1 = line1.strip().upper()
-    line2 = line2.strip().upper()
-
-    if len(line1) != _TD3_LINE_LENGTH or len(line2) != _TD3_LINE_LENGTH:
-        return _empty_decoded(
-            f"Both MRZ lines must be exactly {_TD3_LINE_LENGTH} characters (TD3 format); "
-            f"got line1={len(line1)}, line2={len(line2)}."
-        )
+    line1 = _normalize_mrz_line(line1)
+    line2 = _normalize_mrz_line(line2)
+    error = _td3_line_error(line1, 1) or _td3_line_error(line2, 2)
+    if error:
+        return _empty_decoded(error)
+    if not _strip_filler(line1[2:5]) or not _strip_filler(line1[5:]):
+        return _empty_decoded("MRZ line 1 is missing the issuing country or name.")
 
     document_type = _strip_filler(line1[0:2]) or None
     issuing_country = line1[2:5]
@@ -160,8 +166,9 @@ def decode_mrz(line1: str, line2: str) -> MRZDecodedFields:
 
     document_number = _strip_filler(line2[_DOC_NUMBER_SLICE])
     nationality = line2[10:13]
-    date_of_birth = line2[_DOB_SLICE]
-    sex = _normalize_sex(line2[20])
+    # An unknown birth date still participates in checksums using its original fillers.
+    date_of_birth = line2[_DOB_SLICE] if "<" not in line2[_DOB_SLICE] else None
+    sex = _strip_filler(line2[20]) or None
     date_of_expiry = line2[_EXPIRY_SLICE]
     personal_number = _strip_filler(line2[28:42])
 
@@ -180,34 +187,24 @@ def decode_mrz(line1: str, line2: str) -> MRZDecodedFields:
     }
 
 
-_CROSS_CHECK_FIELDS = (
-    ("Document Number", "document_number", "document_number"),
-    ("DOB", "dob", "date_of_birth"),
-    ("Expiry", "expiry", "date_of_expiry"),
-    ("Sex", "sex", "sex"),
-)
+_CROSS_CHECK_FIELDS = {
+    "document_number": "document_number",
+    "dob": "date_of_birth",
+    "expiry": "date_of_expiry",
+    "sex": "sex",
+}
 
 
 def _normalize_for_compare(value: Any) -> str:
-    return re.sub(r"[\s\-]", "", str(value or "")).strip().upper()
+    return re.sub(r"[\s-]", "", str(value or "")).upper()
 
 
-def cross_verify_viz_and_mrz(viz_data: Dict[str, Any], mrz_data: Dict[str, Any]) -> List[str]:
-    mismatches: List[str] = []
-
-    for label, viz_key, mrz_key in _CROSS_CHECK_FIELDS:
-        viz_raw = viz_data.get(viz_key)
-        mrz_raw = mrz_data.get(mrz_key)
-
-        viz_value = _normalize_for_compare(viz_raw)
-        mrz_value = _normalize_for_compare(mrz_raw)
-
-        if not viz_value or not mrz_value:
-            continue 
-
-        if viz_value != mrz_value:
-            mismatches.append(
-                f"MISMATCH: VIZ {label} ({viz_raw}) does not match MRZ {label} ({mrz_raw})"
-            )
-
-    return mismatches
+def cross_verify_viz_and_mrz(
+    viz_data: Dict[str, Any], mrz_data: MRZDecodedFields
+) -> dict[str, bool | None]:
+    results = {}
+    for viz_key, mrz_key in _CROSS_CHECK_FIELDS.items():
+        printed = _normalize_for_compare(viz_data.get(viz_key))
+        decoded = _normalize_for_compare(mrz_data.get(mrz_key))
+        results[viz_key] = printed == decoded if printed and decoded else None
+    return results

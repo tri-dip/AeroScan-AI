@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from app.graph.state import ScanState
 from app.graph.workflow import scan_graph
 from app.schemas.api_models import ScanResponse
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/scan", tags=["scan"])
 
@@ -16,7 +20,7 @@ async def _read_validated_upload(file: UploadFile, *, label: str) -> bytes:
     if file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(
             status_code=415,
-            detail=f"Unsupported {label} file type: {file.content_type}. Use JPEG or PNG.",
+            detail=f"Unsupported {label} file type. Use JPEG or PNG.",
         )
 
     image_bytes = await file.read()
@@ -67,13 +71,12 @@ async def scan_document(
 
     try:
         result_state: ScanState = await scan_graph.ainvoke(initial_state)
-    except Exception as exc:  # noqa: BLE001 - surface graph failures as 500s for now
-        raise HTTPException(
-            status_code=500, detail=f"Graph execution failed: {exc}"
-        ) from exc
+    except Exception:
+        logger.error("Scan graph execution failed")
+        raise HTTPException(status_code=500, detail="Scan processing failed.") from None
 
-    # CRITICAL: strip raw bytes before returning - never send document/selfie bytes back to the client
+    # Raw uploads and MRZ transcription are only needed inside the graph.
     result_state.pop("image_bytes", None)
     result_state.pop("selfie_image_bytes", None)
-
+    result_state.pop("mrz_data", None)
     return ScanResponse(**result_state)

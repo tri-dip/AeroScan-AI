@@ -5,49 +5,58 @@ import os
 from typing import Any, Dict, Optional
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel, Field, ValidationError
 
 GEMINI_MODEL = "gemini-3.5-flash"
-REQUEST_TIMEOUT_SECONDS = 30
-_EXPECTED_MRZ_LINE_LENGTH = 44
+REQUEST_TIMEOUT_SECONDS = 60
 
 
 class OCRExtractionError(Exception):
-    pass
+    # Only these fixed messages may leave the service. Provider exceptions can
+    # contain request data and credentials.
+    public_message = "Document extraction unavailable."
+
+
+class OCRConfigurationError(OCRExtractionError):
+    public_message = "Document extraction unavailable. Check the Gemini API key on the backend."
+
+
+class OCRTimeoutError(OCRExtractionError):
+    public_message = "Document extraction timed out. Please retry the scan."
 
 
 class DocumentExtraction(BaseModel):
-    viz_first_name: str = Field(
-        ...,
+    viz_first_name: str | None = Field(
+        None,
         description="Given name(s) exactly as printed on the visual data page (NOT read from the MRZ).",
     )
-    viz_last_name: str = Field(
-        ...,
+    viz_last_name: str | None = Field(
+        None,
         description="Surname exactly as printed on the visual data page (NOT read from the MRZ).",
     )
-    viz_document_number: str = Field(
-        ...,
+    viz_document_number: str | None = Field(
+        None,
         description="Document/passport number exactly as printed on the visual data page (NOT read from the MRZ).",
     )
-    viz_dob: str = Field(
-        ...,
+    viz_dob: str | None = Field(
+        None,
         description="Date of birth as printed on the visual data page, converted to YYMMDD format. Read from the printed date, NOT from the MRZ.",
     )
-    viz_expiry: str = Field(
-        ...,
+    viz_expiry: str | None = Field(
+        None,
         description="Expiry date as printed on the visual data page, converted to YYMMDD format. Read from the printed date, NOT from the MRZ.",
     )
-    viz_sex: str = Field(
-        ...,
+    viz_sex: str | None = Field(
+        None,
         description="Sex exactly as printed on the visual data page: 'M', 'F', or 'X'. NOT read from the MRZ.",
     )
-    mrz_line1: str = Field(
-        ...,
+    mrz_line1: str | None = Field(
+        None,
         description="Exact first line of the Machine Readable Zone (MRZ), transcribed character-for-character including every '<' filler character. 44 characters for a TD3 (passport) document.",
     )
-    mrz_line2: str = Field(
-        ...,
+    mrz_line2: str | None = Field(
+        None,
         description="Exact second line of the Machine Readable Zone (MRZ), transcribed character-for-character including every '<' filler character. 44 characters for a TD3 (passport) document.",
     )
 
@@ -64,9 +73,13 @@ _EXTRACTION_PROMPT = (
     "text itself - do NOT copy or infer them from the MRZ.\n\n"
     "2) MACHINE READABLE ZONE (MRZ): Transcribe the 2-line MRZ printed at the bottom of "
     "the document EXACTLY as printed, character for character, including every '<' "
-    "filler character. Do NOT correct, normalize, or reconcile it with the VIZ fields - "
+    "filler character. Put each line in its own field without spaces or line breaks. "
+    "For a TD3 passport, check both 44-character rows against the image, especially "
+    "repeated '<' characters and final check digits. Never invent padding or digits. "
+    "Do NOT correct, normalize, or reconcile it with the VIZ fields - "
     "transcribe exactly what is visually present, even if it looks like it contains an "
     "error.\n\n"
+    "Return null for unreadable fields or missing lines. Keep all other readable fields.\n\n"
     "CRITICAL: If the VIZ and MRZ appear inconsistent with each other (different dates, "
     "different names, different numbers), transcribe BOTH exactly as printed anyway. Do "
     "NOT silently correct one zone to match the other. A disagreement between the two "
@@ -76,12 +89,30 @@ _EXTRACTION_PROMPT = (
 
 
 def _get_client() -> genai.Client:
-    api_key = os.environ.get("GEMINI_API_KEY")
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
-        raise OCRExtractionError(
-            "GEMINI_API_KEY is not set. Add it to your environment or .env file before calling extract_document_data()."
-        )
-    return genai.Client(api_key=api_key)
+        raise OCRConfigurationError()
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            timeout=REQUEST_TIMEOUT_SECONDS * 1000,  # SDK timeout is in milliseconds.
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+
+
+def _key_rejected(exc: errors.APIError) -> bool:
+    if exc.code == 401:
+        return True
+    if not isinstance(exc.details, dict):
+        return False
+    error = exc.details.get("error", exc.details)
+    if not isinstance(error, dict):
+        return False
+    return any(
+        isinstance(detail, dict) and detail.get("reason") in ("API_KEY_INVALID", "API_KEY_EXPIRED")
+        for detail in error.get("details") or []
+    )
 
 
 def _guess_mime_type(image_bytes: bytes) -> str:
@@ -98,10 +129,10 @@ async def extract_document_data(image_bytes: bytes) -> Dict[str, Any]:
     if not image_bytes:
         raise OCRExtractionError("Received empty image bytes - nothing to analyze.")
 
-    client = _get_client()
     mime_type = _guess_mime_type(image_bytes)
 
     try:
+        client = _get_client()
         response = await asyncio.wait_for(
             client.aio.models.generate_content(
                 model=GEMINI_MODEL,
@@ -110,6 +141,7 @@ async def extract_document_data(image_bytes: bytes) -> Dict[str, Any]:
                     types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
                 ],
                 config=types.GenerateContentConfig(
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
                     response_mime_type="application/json",
                     response_schema=DocumentExtraction,
                     temperature=0.0,
@@ -117,12 +149,18 @@ async def extract_document_data(image_bytes: bytes) -> Dict[str, Any]:
             ),
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
+    except OCRExtractionError:
+        raise
     except asyncio.TimeoutError as exc:
-        raise OCRExtractionError(
-            f"Gemini API call timed out after {REQUEST_TIMEOUT_SECONDS}s."
-        ) from exc
+        raise OCRTimeoutError() from exc
+    except errors.APIError as exc:
+        if exc.code in (408, 504):
+            raise OCRTimeoutError() from exc
+        if _key_rejected(exc):
+            raise OCRConfigurationError() from exc
+        raise OCRExtractionError() from exc
     except Exception as exc:
-        raise OCRExtractionError(f"Gemini API call failed: {exc}") from exc
+        raise OCRExtractionError("Document extraction unavailable.") from exc
 
     result = _parse_and_validate(response)
     return result.model_dump()
@@ -132,29 +170,9 @@ def _parse_and_validate(response: Any) -> DocumentExtraction:
     parsed: Optional[Any] = getattr(response, "parsed", None)
 
     if parsed is None:
-        finish_reason = getattr(response, "finish_reason", "unknown")
-        raise OCRExtractionError(
-            f"Gemini did not return a parseable structured response (finish_reason={finish_reason}). "
-            "The document may be unreadable, or the MRZ may be absent from the image."
-        )
+        raise OCRExtractionError("Document extraction returned no structured data.")
 
     try:
-        result = (
-            parsed
-            if isinstance(parsed, DocumentExtraction)
-            else DocumentExtraction.model_validate(parsed)
-        )
+        return DocumentExtraction.model_validate(parsed)
     except ValidationError as exc:
-        raise OCRExtractionError(f"Gemini response failed schema validation: {exc}") from exc
-
-    if (
-        len(result.mrz_line1) != _EXPECTED_MRZ_LINE_LENGTH
-        or len(result.mrz_line2) != _EXPECTED_MRZ_LINE_LENGTH
-    ):
-        raise OCRExtractionError(
-            "Extracted MRZ lines are not the expected 44 characters "
-            f"(line1={len(result.mrz_line1)}, line2={len(result.mrz_line2)}). "
-            "Document may be blurry, cropped, or not a TD3-format (2-line) passport."
-        )
-
-    return result
+        raise OCRExtractionError("Document extraction returned invalid fields.") from exc

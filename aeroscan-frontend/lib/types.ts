@@ -27,14 +27,14 @@ export interface FieldComparison {
   field: string;
   viz: string;
   mrz: string;
-  match: boolean;
+  status: "Matched" | "Mismatched" | "Unavailable" | "Unexamined";
 }
 
 export interface RiskFactor {
   label: string;
   detail: string;
-  score: number;
-  status: "pass" | "warn" | "fail";
+  score: number | null;
+  status: "pass" | "warn" | "fail" | "unavailable";
 }
 
 export interface DocumentCase {
@@ -42,7 +42,7 @@ export interface DocumentCase {
   imageUrl: string;
   submittedAt: string;
   tamperedRegions: TamperedRegion[];
-  fields: FieldComparison[];
+  fields: Array<{ field: string; viz: string; mrz: string; match: boolean }>;
   riskScore: number;
   riskFactors: RiskFactor[];
   verdictHint: "approve" | "inspect" | "reject";
@@ -63,6 +63,7 @@ export interface ScanApiResponse {
   mrz_checksum_valid: boolean | null;
   mrz_checksum_results: Record<string, boolean> | null;
   cross_check_mismatches: string[] | null;
+  field_cross_check_results?: Record<"document_number" | "dob" | "expiry" | "sex", boolean | null> | null;
   field_cross_check_passed: boolean | null;
 
   tampering_score: number | null;
@@ -72,7 +73,7 @@ export interface ScanApiResponse {
   face_match_verified: boolean | null;
   face_match_bbox: [number, number, number, number] | null;
 
-  risk_level: string | null;
+  risk_level: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
   risk_score: number | null;
   risk_brief: string | null;
   final_decision: string | null;

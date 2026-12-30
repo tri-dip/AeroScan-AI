@@ -21,12 +21,13 @@ class ScanResponse(BaseModel):
     station_id: Optional[str] = None
 
     viz_data: Optional[Dict[str, Any]] = None       # {first_name, last_name, document_number, dob, expiry, sex}
-    mrz_data: Optional[Dict[str, Any]] = None       # raw {mrz_line1, mrz_line2}
+    mrz_data: Optional[Dict[str, Any]] = None       # reserved, raw lines stay internal
     mrz_decoded: Optional[Dict[str, Any]] = None    # decode_mrz() output
 
     mrz_checksum_valid: Optional[bool] = None
     mrz_checksum_results: Optional[Dict[str, bool]] = None
     cross_check_mismatches: Optional[List[str]] = None
+    field_cross_check_results: Optional[Dict[str, Optional[bool]]] = None
     field_cross_check_passed: Optional[bool] = None
 
     tampering_score: Optional[float] = None

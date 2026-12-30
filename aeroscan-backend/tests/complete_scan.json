@@ -1,0 +1,40 @@
+{
+  "route": "/api/scan/",
+  "request": {"document_type": "passport", "station_id": "synthetic"},
+  "baseline_display": ["3", "Low Risk", "Approve", "All fields match"],
+  "response": {
+    "file_name": "synthetic.png",
+    "document_type": "passport",
+    "station_id": "synthetic",
+    "viz_data": {
+      "first_name": "EXAMPLE", "last_name": "SYNTHETIC", "document_number": "TEST00001",
+      "dob": "000101", "expiry": "351231", "sex": "X"
+    },
+    "mrz_data": null,
+    "mrz_decoded": {
+      "document_type": "P", "issuing_country": "ZZZ", "surname": "SYNTHETIC",
+      "given_names": "EXAMPLE", "document_number": "TEST00001", "nationality": "ZZZ",
+      "date_of_birth": "000101", "sex": "X", "date_of_expiry": "351231",
+      "personal_number": "", "error": null
+    },
+    "mrz_checksum_valid": true,
+    "mrz_checksum_results": {
+      "document_number": true, "date_of_birth": true, "expiry_date": true, "composite": true
+    },
+    "cross_check_mismatches": [],
+    "field_cross_check_passed": true,
+    "tampering_score": 10,
+    "ela_heatmap_base64": "mock",
+    "face_match_score": 90,
+    "face_match_similarity": 0.8,
+    "face_match_verified": true,
+    "face_match_bbox": [10, 20, 30, 40],
+    "risk_level": "LOW",
+    "risk_score": 3,
+    "risk_brief": "MRZ checksum validity=True, VIZ/MRZ cross-check passed=True, face match verified=True (score=90.0%), tampering score=10.0/100. Aggregate risk=3.0/100 -> LOW.",
+    "final_decision": "APPROVE",
+    "flags": [],
+    "errors": [],
+    "node_trace": ["extraction_node", "forensics_node", "validation_node", "supervisor_node"]
+  }
+}

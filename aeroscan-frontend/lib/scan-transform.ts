@@ -1,72 +1,83 @@
-import { FieldComparison, RiskFactor, ScanApiResponse, TamperedRegion } from "./types";
+import type { FieldComparison, RiskFactor, ScanApiResponse, TamperedRegion } from "./types";
 
-function normalize(value: unknown): string {
-  return String(value ?? "")
-    .replace(/[\s-]/g, "")
-    .toUpperCase();
+function display(value: string | null | undefined): string {
+  return value?.trim() || "—";
 }
 
-function display(value: unknown): string {
-  return value == null || value === "" ? "—" : String(value);
+function outcome(value: boolean | null | undefined): FieldComparison["status"] {
+  if (value == null) return "Unavailable";
+  return value ? "Matched" : "Mismatched";
 }
 
 export function buildFieldComparisons(res: ScanApiResponse): FieldComparison[] {
   const viz = res.viz_data ?? {};
   const mrz = res.mrz_decoded ?? {};
+  const checks = res.field_cross_check_results;
+  if (!res.viz_data && !res.mrz_decoded) return [];
 
-  const rows: Array<[string, unknown, unknown]> = [
-    ["Surname", viz.last_name, mrz.surname],
-    ["Given Names", viz.first_name, mrz.given_names],
-    ["Document No.", viz.document_number, mrz.document_number],
-    ["Nationality", null, mrz.nationality],
-    ["Date of Birth", viz.dob, mrz.date_of_birth],
-    ["Sex", viz.sex, mrz.sex],
-    ["Date of Expiry", viz.expiry, mrz.date_of_expiry],
-    ["Personal No.", null, mrz.personal_number],
+  return [
+    { field: "Surname", viz: display(viz.last_name), mrz: display(mrz.surname), status: "Unexamined" },
+    { field: "Given Names", viz: display(viz.first_name), mrz: display(mrz.given_names), status: "Unexamined" },
+    {
+      field: "Document No.", viz: display(viz.document_number), mrz: display(mrz.document_number),
+      status: outcome(checks?.document_number),
+    },
+    { field: "Nationality", viz: "—", mrz: display(mrz.nationality), status: "Unexamined" },
+    { field: "Date of Birth", viz: display(viz.dob), mrz: display(mrz.date_of_birth), status: outcome(checks?.dob) },
+    { field: "Sex", viz: display(viz.sex), mrz: display(mrz.sex), status: outcome(checks?.sex) },
+    { field: "Date of Expiry", viz: display(viz.expiry), mrz: display(mrz.date_of_expiry), status: outcome(checks?.expiry) },
+    { field: "Personal No.", viz: "—", mrz: display(mrz.personal_number), status: "Unexamined" },
   ];
+}
 
-  return rows
-    .filter(([, viz_value, mrz_value]) => viz_value != null || mrz_value != null)
-    .map(([field, viz_value, mrz_value]) => ({
-      field,
-      viz: display(viz_value),
-      mrz: display(mrz_value),
-      match: viz_value == null || mrz_value == null ? true : normalize(viz_value) === normalize(mrz_value),
-    }));
+function checkStatus(passed: boolean | null): RiskFactor["status"] {
+  if (passed == null) return "unavailable";
+  return passed ? "pass" : "fail";
 }
 
 export function buildRiskFactors(res: ScanApiResponse): RiskFactor[] {
   const mismatchCount = res.cross_check_mismatches?.length ?? 0;
-  const faceScore = res.face_match_score ?? 0;
-  const tampering = res.tampering_score ?? 0;
+  const checksum = res.mrz_checksum_valid;
+  const agreement = res.field_cross_check_passed;
+  const tampering = res.tampering_score;
+  let analysisStatus: RiskFactor["status"] = "unavailable";
+  if (tampering != null) {
+    const flagged = res.flags.some((flag) => flag in FORENSICS_FLAG_TEXT);
+    const partial = res.flags.includes("PHOTO_SPLICE_CHECK_SKIPPED");
+    analysisStatus = flagged || partial ? "warn" : "pass";
+  }
+  let comparison = "Field comparison incomplete";
+  if (agreement === true) comparison = "All four checked fields agree";
+  if (agreement === false) {
+    comparison = mismatchCount
+      ? `${mismatchCount} field mismatch${mismatchCount === 1 ? "" : "es"} detected`
+      : "Field mismatch detected";
+  }
 
   return [
     {
       label: "MRZ Checksum",
-      detail: "Digit verification on document number, DOB, expiry & composite fields",
-      score: res.mrz_checksum_valid ? 100 : 0,
-      status: res.mrz_checksum_valid ? "pass" : "fail",
+      detail: checksum == null ? "Checksum verification unavailable" : "Document number, DOB, expiry and composite",
+      score: null,
+      status: checkStatus(checksum),
     },
     {
       label: "VIZ / MRZ Cross-Check",
-      detail:
-        mismatchCount > 0
-          ? `${mismatchCount} field mismatch${mismatchCount > 1 ? "es" : ""} detected`
-          : "Printed fields agree with the machine-readable zone",
-      score: res.field_cross_check_passed ? 100 : 0,
-      status: res.field_cross_check_passed ? "pass" : "fail",
+      detail: comparison,
+      score: null,
+      status: checkStatus(agreement),
     },
     {
       label: "Face Match",
-      detail: "Document portrait vs. live selfie capture similarity",
-      score: Math.round(faceScore),
-      status: res.face_match_verified ? "pass" : res.face_match_score == null ? "warn" : "fail",
+      detail: res.face_match_verified == null ? "Face comparison unavailable" : "Document and selfie similarity",
+      score: res.face_match_score,
+      status: checkStatus(res.face_match_verified),
     },
     {
-      label: "Document Forensics",
-      detail: describeForensicsFlags(res.flags),
-      score: Math.round(Math.max(0, 100 - tampering)),
-      status: tampering < 30 ? "pass" : tampering < 60 ? "warn" : "fail",
+      label: "Document Forensics · Tampering",
+      detail: tampering == null ? "Image analysis unavailable" : describeForensicsFlags(res.flags),
+      score: tampering,
+      status: analysisStatus,
     },
   ];
 }
@@ -80,6 +91,9 @@ const FORENSICS_FLAG_TEXT: Record<string, string> = {
 
 function describeForensicsFlags(flags: string[]): string {
   const hits = flags.map((f) => FORENSICS_FLAG_TEXT[f]).filter(Boolean);
+  if (flags.includes("PHOTO_SPLICE_CHECK_SKIPPED")) {
+    return ["Portrait check skipped.", ...hits].join(" ");
+  }
   return hits.length > 0
     ? `Error-level analysis detected: ${hits.join(", ")}.`
     : "Error-level analysis found no compression or noise anomalies.";
@@ -88,7 +102,6 @@ function describeForensicsFlags(flags: string[]): string {
 const FACE_REGION_FLAGS: Record<string, string> = {
   SUSPICIOUS_PHOTO_SEAM: "sharp edge discontinuity around the portrait boundary",
   PHOTO_ELA_MISMATCH: "compression-history mismatch between the portrait and the surrounding document",
-  FACE_MATCH_FAILED: "does not match the live selfie capture",
 };
 
 export function buildTamperedRegions(
@@ -96,7 +109,7 @@ export function buildTamperedRegions(
   imageSize: { width: number; height: number }
 ): TamperedRegion[] {
   const bbox = res.face_match_bbox;
-  if (!bbox || bbox.length !== 4 || !imageSize.width || !imageSize.height) return [];
+  if (res.tampering_score == null || !bbox || bbox.length !== 4 || !imageSize.width || !imageSize.height) return [];
 
   const hitFlags = res.flags.filter((f) => f in FACE_REGION_FLAGS);
   if (hitFlags.length === 0) return [];
@@ -109,7 +122,7 @@ export function buildTamperedRegions(
       id: "face-region",
       label: "Portrait Region Anomaly",
       detail: `Detected: ${hitFlags.map((f) => FACE_REGION_FLAGS[f]).join("; ")}.`,
-      confidence: Math.round(res.tampering_score ?? 0),
+      confidence: Math.round(res.tampering_score),
       left: (x1 / imageSize.width) * 100,
       top: (y1 / imageSize.height) * 100,
       width: ((x2 - x1) / imageSize.width) * 100,

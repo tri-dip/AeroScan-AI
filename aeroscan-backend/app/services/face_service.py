@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import os
 import threading
 import zipfile
@@ -12,6 +13,8 @@ from typing import List, Optional, Tuple
 import numpy as np
 import onnxruntime as ort
 from PIL import Image
+
+logger = logging.getLogger(__name__)
 
 # Model pack: InsightFace "buffalo_l" (the same pack the `insightface` PyPI package
 # itself downloads on first use). We call the two ONNX graphs directly via
@@ -92,7 +95,7 @@ def _ensure_models_downloaded() -> Tuple[Path, Path]:
         import urllib.request
 
         cache_dir.mkdir(parents=True, exist_ok=True)
-        print(f"[face_service] downloading face model pack from {_MODEL_ZIP_URL}")
+        logger.info("Downloading face models")
 
         try:
             with urllib.request.urlopen(_MODEL_ZIP_URL, timeout=120) as resp:
@@ -118,7 +121,7 @@ def _ensure_models_downloaded() -> Tuple[Path, Path]:
                 f"({_DETECTOR_FILE}, {_RECOGNIZER_FILE}) after extraction."
             )
 
-        print(f"[face_service] face model pack cached at {cache_dir}")
+        logger.info("Face models cached")
 
     return det_path, rec_path
 
@@ -139,8 +142,12 @@ class _Models:
 
             det_path, rec_path = _ensure_models_downloaded()
             providers = ["CPUExecutionProvider"]
-            cls._detector = ort.InferenceSession(str(det_path), providers=providers)
-            cls._recognizer = ort.InferenceSession(str(rec_path), providers=providers)
+            try:
+                detector = ort.InferenceSession(str(det_path), providers=providers)
+                recognizer = ort.InferenceSession(str(rec_path), providers=providers)
+            except Exception as exc:
+                raise FaceServiceError("Face model initialization failed.") from exc
+            cls._detector, cls._recognizer = detector, recognizer
 
         return cls._detector, cls._recognizer
 
@@ -200,6 +207,8 @@ def _letterbox(img: np.ndarray, target_size: Tuple[int, int]) -> Tuple[np.ndarra
     scale = min(target_w / w, target_h / h)
     new_w, new_h = int(round(w * scale)), int(round(h * scale))
 
+    if not new_w or not new_h:
+        raise FaceServiceError("Unusable image dimensions.")
     resized = np.array(Image.fromarray(img).resize((new_w, new_h), Image.BILINEAR))
     canvas = np.zeros((target_h, target_w, 3), dtype=np.uint8)
     canvas[:new_h, :new_w] = resized
@@ -217,7 +226,10 @@ def _detect_largest_face(img: np.ndarray) -> Tuple[np.ndarray, np.ndarray, float
 
     input_name = detector.get_inputs()[0].name
     output_names = [o.name for o in detector.get_outputs()]
-    outputs = detector.run(output_names, {input_name: blob})
+    try:
+        outputs = detector.run(output_names, {input_name: blob})
+    except Exception as exc:
+        raise FaceServiceError("Face detection failed.") from exc
 
     input_h, input_w = _DETECTOR_INPUT_SIZE[1], _DETECTOR_INPUT_SIZE[0]
     fmc = len(_FEAT_STRIDES)
@@ -318,10 +330,14 @@ def _embed_face(aligned_face: np.ndarray) -> np.ndarray:
 
     input_name = recognizer.get_inputs()[0].name
     output_name = recognizer.get_outputs()[0].name
-    embedding = recognizer.run([output_name], {input_name: blob})[0][0]
+    try:
+        outputs = recognizer.run([output_name], {input_name: blob})
+    except Exception as exc:
+        raise FaceServiceError("Face recognition failed.") from exc
+    embedding = outputs[0][0]
 
     norm = np.linalg.norm(embedding)
-    if norm < 1e-8:
+    if not np.isfinite(norm) or norm < 1e-8:
         raise FaceServiceError("Degenerate face embedding produced (zero norm).")
     return embedding / norm
 
@@ -375,7 +391,10 @@ async def detect_primary_face_bbox(image_bytes: bytes) -> List[int]:
 
     Raises FaceServiceError if no face is found, same as compare_faces().
     """
-    return await asyncio.to_thread(_detect_primary_face_bbox_sync, image_bytes)
+    try:
+        return await asyncio.to_thread(_detect_primary_face_bbox_sync, image_bytes)
+    except OSError as exc:
+        raise FaceServiceError("Face detection unavailable.") from exc
 
 
 async def compare_faces(document_image_bytes: bytes, live_image_bytes: bytes) -> FaceMatchResult:
@@ -384,4 +403,7 @@ async def compare_faces(document_image_bytes: bytes, live_image_bytes: bytes) ->
     computes ArcFace embeddings for both, and returns their cosine-similarity
     based match score. Runs the CPU-bound ONNX inference off the event loop.
     """
-    return await asyncio.to_thread(_compare_faces_sync, document_image_bytes, live_image_bytes)
+    try:
+        return await asyncio.to_thread(_compare_faces_sync, document_image_bytes, live_image_bytes)
+    except (OSError, np.linalg.LinAlgError) as exc:
+        raise FaceServiceError("Face comparison unavailable.") from exc

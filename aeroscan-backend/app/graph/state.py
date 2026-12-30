@@ -18,6 +18,7 @@ class ScanState(TypedDict, total=False):
     mrz_checksum_valid: Optional[bool]
     mrz_checksum_results: Optional[Dict[str, bool]]
     cross_check_mismatches: Optional[List[str]]
+    field_cross_check_results: Optional[Dict[str, Optional[bool]]]
     field_cross_check_passed: Optional[bool]
 
     tampering_score: Optional[float]

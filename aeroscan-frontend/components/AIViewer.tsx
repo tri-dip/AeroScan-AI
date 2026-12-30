@@ -21,11 +21,13 @@ const severityDot: Record<TamperedRegion["severity"], string> = {
 export default function AIViewer({
   imageUrl,
   tamperedRegions,
+  forensicsAvailable,
   heatmapUrl,
   selfieUrl,
 }: {
   imageUrl: string;
   tamperedRegions: TamperedRegion[];
+  forensicsAvailable: boolean;
   heatmapUrl?: string | null;
   selfieUrl?: string | null;
 }) {
@@ -59,10 +61,10 @@ export default function AIViewer({
               "rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset",
               tamperedRegions.length > 0
                 ? "bg-red-50 text-red-600 ring-red-600/20"
-                : "bg-emerald-50 text-emerald-700 ring-emerald-600/20"
+                : "bg-slate-50 text-slate-600 ring-slate-500/20"
             )}
           >
-            {tamperedRegions.length} anomalies flagged
+            {forensicsAvailable ? `${tamperedRegions.length} regions marked` : "Forensics unavailable"}
           </span>
         </div>
       </div>
@@ -97,14 +99,14 @@ export default function AIViewer({
               <div className="relative aspect-square">
                 <Image
                   src={selfieUrl}
-                  alt="Live selfie capture"
+                  alt="Submitted selfie"
                   fill
                   unoptimized
                   className="object-cover"
                 />
               </div>
               <div className="bg-slate-900/80 py-0.5 text-center text-[9px] font-medium uppercase tracking-wide text-white">
-                Live Capture
+                Selfie
               </div>
             </div>
           )}
@@ -147,7 +149,7 @@ export default function AIViewer({
                       />
                     </div>
                     <span className="font-mono text-[11px] font-semibold text-red-400">
-                      {region.confidence}%
+                      Tampering score {region.confidence}/100
                     </span>
                   </div>
                 </div>

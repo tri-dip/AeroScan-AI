@@ -46,9 +46,3 @@ export const statusStyles: Record<
     ring: "ring-amber-600/20",
   },
 };
-
-export function riskTier(score: number): "low" | "medium" | "high" {
-  if (score >= 70) return "high";
-  if (score >= 35) return "medium";
-  return "low";
-}

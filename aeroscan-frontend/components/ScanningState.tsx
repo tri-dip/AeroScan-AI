@@ -4,7 +4,7 @@ const steps = [
   "Extracting VIZ text fields",
   "Decoding MRZ checksum",
   "Running error-level analysis",
-  "Cross-referencing watchlist",
+  "Comparing document portrait and selfie",
 ];
 
 export default function ScanningState() {

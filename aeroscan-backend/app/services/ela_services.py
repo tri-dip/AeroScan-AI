@@ -194,6 +194,9 @@ def _ela_variance_ratio(ela_map: np.ndarray, face_bbox: List[int]) -> float:
     mask[y1:y2, x1:x2] = False
     background_region = ela_map[mask]
 
+    if background_region.size == 0:
+        raise ELAAnalysisError("Insufficient background for portrait analysis.")
+
     face_var = float(face_region.var()) + 1e-6
     bg_var = float(background_region.var()) + 1e-6
     return face_var / bg_var
@@ -228,6 +231,8 @@ def _noise_residual_outlier_ratio(gray: np.ndarray) -> float:
 
 def _analyze_tampering_sync(image_bytes: bytes, face_bbox: Optional[List[int]]) -> Dict[str, Any]:
     img_bgr = _decode_bgr(image_bytes)
+    if min(img_bgr.shape[:2]) < _BLOCK_SIZE:
+        raise ELAAnalysisError("Image too small for block analysis.")
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
 
     ela_map = _compute_ela_map(img_bgr)
@@ -295,4 +300,7 @@ async def analyze_tampering(image_bytes: bytes, face_bbox: Optional[List[int]] =
     Offloads all OpenCV/NumPy work to a worker thread so the FastAPI event
     loop is never blocked - same pattern as face_service.compare_faces().
     """
-    return await asyncio.to_thread(_analyze_tampering_sync, image_bytes, face_bbox)
+    try:
+        return await asyncio.to_thread(_analyze_tampering_sync, image_bytes, face_bbox)
+    except cv2.error as exc:
+        raise ELAAnalysisError("Image processing failed.") from exc

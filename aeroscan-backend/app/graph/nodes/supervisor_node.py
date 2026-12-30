@@ -4,29 +4,34 @@ from typing import Any, Dict
 
 from app.graph.state import ScanState
 
-def supervisor_node(state: ScanState) -> Dict[str, Any]:
-    """
-    AGENT: Supervisor
-    Runs AFTER both validation_node and forensics_node complete (fan-in join).
-    Synthesizes all upstream signals into a final risk score and decision.
-    """
-    print("[supervisor_node] synthesizing final risk decision")
 
-    mrz_checksum_valid = state.get("mrz_checksum_valid", False)
-    field_cross_check_passed = state.get("field_cross_check_passed", False)
-    face_match_verified = state.get("face_match_verified", False)
-    tampering_score = state.get("tampering_score")
+def assess_risk(
+    *,
+    mrz_checksum_valid: bool | None,
+    field_cross_check_passed: bool | None,
+    face_match_verified: bool | None,
+    face_match_score: float | None,
+    tampering_score: float | None,
+    flags: list[str],
+) -> Dict[str, Any]:
+    """Apply the original scoring policy only when required evidence is complete."""
+    missing = []
+    if mrz_checksum_valid is None:
+        missing.append("MRZ checksums")
+    if field_cross_check_passed is None or "FIELD_CROSS_CHECK_INCOMPLETE" in flags:
+        missing.append("printed field comparisons")
+    if face_match_verified is None or face_match_score is None:
+        missing.append("face comparison")
     if tampering_score is None:
-        tampering_score = 100.0
-    face_match_score = state.get("face_match_score")
-    if face_match_score is None:
-        face_match_score = 0.0
-    flags = state.get("flags", [])
+        missing.append("document forensics")
+    if missing:
+        return {
+            "risk_score": None,
+            "risk_level": None,
+            "final_decision": "MANUAL_REVIEW",
+            "risk_brief": "Incomplete checks: " + ", ".join(missing) + ".",
+        }
 
-    # Direct, specific evidence that the document's own photo was pasted/altered
-    # (as opposed to generic compression noise, which is far more prone to false
-    # positives on low-quality scans) - weighted comparably to a failed face
-    # match, since a substituted portrait is itself a forged-document signal.
     photo_tamper_flags = {"SUSPICIOUS_PHOTO_SEAM", "PHOTO_ELA_MISMATCH"}
     photo_splice_detected = bool(photo_tamper_flags.intersection(flags))
 
@@ -37,10 +42,6 @@ def supervisor_node(state: ScanState) -> Dict[str, Any]:
         risk_score += 20
     if not face_match_verified:
         risk_score += 50
-    # Was 0.10 - a maxed-out tampering_score of 100 could only ever add 10
-    # points, meaning a confirmed photo splice could never clear even the LOW
-    # risk threshold on its own. 0.30 lets tampering evidence actually move
-    # the needle in line with the other checks.
     risk_score += min(tampering_score, 100) * 0.30
     if photo_splice_detected:
         risk_score += 40
@@ -68,5 +69,16 @@ def supervisor_node(state: ScanState) -> Dict[str, Any]:
         "risk_level": risk_level,
         "final_decision": decision,
         "risk_brief": brief,
-        "node_trace": ["supervisor_node"],
     }
+
+
+def supervisor_node(state: ScanState) -> Dict[str, Any]:
+    assessment = assess_risk(
+        mrz_checksum_valid=state.get("mrz_checksum_valid"),
+        field_cross_check_passed=state.get("field_cross_check_passed"),
+        face_match_verified=state.get("face_match_verified"),
+        face_match_score=state.get("face_match_score"),
+        tampering_score=state.get("tampering_score"),
+        flags=state.get("flags", []),
+    )
+    return {**assessment, "node_trace": ["supervisor_node"]}
