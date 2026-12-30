@@ -1,5 +1,3 @@
-export type WorkflowState = "idle" | "selfie" | "scanning" | "results" | "error";
-
 export interface TamperedRegion {
   id: string;
   label: string;
